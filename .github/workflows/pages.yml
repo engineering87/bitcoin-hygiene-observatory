@@ -23,6 +23,9 @@ concurrency:
 
 jobs:
   build:
+    # GitHub Pages on a free plan needs a public repository; the workflow is
+    # skipped while the repository is private.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
