@@ -38,4 +38,4 @@ jobs:
           echo "${PWD}/bitcoin-${BITCOIN_VERSION}/bin" >> "${GITHUB_PATH}"
       - run: pip install .
       - run: bitcoind -version | head -1
-      - run: scripts/regtest_smoke.sh
+      - run: bash scripts/regtest_smoke.sh
