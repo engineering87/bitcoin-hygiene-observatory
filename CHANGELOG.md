@@ -30,3 +30,7 @@ All notable changes to this project are documented in this file. The format foll
 - Rule catalog with fifteen rules covering nonce reuse, signature practices, key practices, and exposed unspent value.
 - Population statistics with denominators, rates, rates per million, and a yearly series.
 - JSON, Markdown, and CSV reports with redacted evidence by default.
+
+### Fixed
+
+- Genesis block outputs are no longer tracked: Bitcoin Core never adds them to the UTXO set, so they are unspendable and must not count as exposed. Found by `bho verify` in the first run against a real Bitcoin Core node.

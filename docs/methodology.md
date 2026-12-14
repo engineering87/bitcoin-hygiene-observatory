@@ -13,7 +13,7 @@ All data comes from a fully validating, unpruned Bitcoin Core node through JSON-
 | Input | A non-coinbase transaction input. |
 | Signature | An ECDSA or BIP340 signature extracted from an input, parsed from known positions in P2PK, P2PKH, P2WPKH, P2SH-P2WPKH, and Taproot key path spends, and from strictly encoded stack items in multisig, P2SH, P2WSH, and Taproot script path spends whose script contains signature checking opcodes. |
 | Attributed signature | A signature whose public key is known without computing message digests: single-key templates and Taproot key path spends. |
-| Tracked output | A P2PK, bare multisig, P2TR, P2PKH, P2WPKH, P2SH, or P2WSH output created in the scanned range. Only unspent tracked outputs are kept. |
+| Tracked output | A P2PK, bare multisig, P2TR, P2PKH, P2WPKH, P2SH, or P2WSH output created in the scanned range. Only unspent tracked outputs are kept. Genesis block outputs are excluded, because Bitcoin Core never adds them to the UTXO set. |
 | Period | UTC calendar year or month of the block header timestamp. |
 
 ## Extraction coverage

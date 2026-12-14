@@ -336,10 +336,24 @@ def extract_transaction(tx_obj: dict[str, Any], height: int, tx_index: int = 0) 
     return facts
 
 
+def is_genesis(block: dict[str, Any]) -> bool:
+    """The genesis block is the only block without ``previousblockhash``."""
+    return "previousblockhash" not in block
+
+
 def extract_block(block: dict[str, Any]) -> TxFacts:
-    """Extract and merge facts for every transaction in a block."""
+    """Extract and merge facts for every transaction in a block.
+
+    The outputs of the genesis block are skipped: Bitcoin Core never adds
+    them to the UTXO set, so they are unspendable and neither tracked nor
+    exposed.
+    """
     height = int(block["height"])
+    genesis = is_genesis(block)
     merged = TxFacts()
     for tx_index, tx_obj in enumerate(block.get("tx", [])):
-        merged.merge(extract_transaction(tx_obj, height, tx_index))
+        facts = extract_transaction(tx_obj, height, tx_index)
+        if genesis:
+            facts.outputs.clear()
+        merged.merge(facts)
     return merged

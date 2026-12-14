@@ -174,3 +174,14 @@ def test_script_hash_reveals():
     facts = extract_transaction(tx("r", inputs, []), 1)
     assert facts.revealed_script_hashes == [sh_ms, sh_wpkh, wsh]
     assert facts.revealed_key_hashes == [h160_stub(pk)]
+
+
+def test_genesis_outputs_are_not_tracked():
+    from bho.extract import extract_block
+
+    cb = coinbase("genesis", [vout(0, p2pk_script(pubkey(60)), "50")])
+    genesis = {"hash": "aa" * 32, "height": 0, "time": 1_231_006_505, "tx": [cb]}
+    assert extract_block(genesis).outputs == []
+    assert extract_block(genesis).transactions == 1
+    later = {**genesis, "previousblockhash": "bb" * 32}
+    assert len(extract_block(later).outputs) == 1

@@ -168,6 +168,7 @@ class FakeNode:
         blocks: list[list[dict[str, Any]]],
         chain: str = "regtest",
         times: list[int] | None = None,
+        real_genesis: bool = False,
     ):
         self.chain = chain
         self.pruned = False
@@ -176,9 +177,12 @@ class FakeNode:
         self.blocks = []
         for height, txs in enumerate(blocks):
             time = times[height] if times else 1_231_006_505 + height * 600
-            self.blocks.append(
-                {"hash": f"{height:064x}", "height": height, "time": time, "tx": txs}
-            )
+            block = {"hash": f"{height:064x}", "height": height, "time": time, "tx": txs}
+            # Synthetic chains keep funding outputs at height 0, so every block
+            # gets a parent; real genesis handling is tested separately.
+            if height or not real_genesis:
+                block["previousblockhash"] = f"{height - 1:064x}" if height else "ff" * 32
+            self.blocks.append(block)
 
     def call(self, method: str, *params: Any) -> Any:
         if method == "getnetworkinfo":
@@ -212,11 +216,12 @@ class FakeNode:
         """Naive UTXO set at ``height``, like gettxoutsetinfo with hash_type none."""
         utxo: dict[tuple[str, int], Decimal] = {}
         for block in self.blocks[: height + 1]:
+            genesis = "previousblockhash" not in block
             for t in block["tx"]:
                 for v in t.get("vin", []):
                     if "coinbase" not in v:
                         utxo.pop((v["txid"], v["vout"]), None)
                 for o in t.get("vout", []):
-                    if o["scriptPubKey"]["hex"][:2] != "6a":
+                    if not genesis and o["scriptPubKey"]["hex"][:2] != "6a":
                         utxo[(t["txid"], o["n"])] = Decimal(o["value"])
         return {"height": height, "txouts": len(utxo), "total_amount": sum(utxo.values())}

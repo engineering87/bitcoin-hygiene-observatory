@@ -444,3 +444,26 @@ def test_results_checker(tmp_path):
     assert "report.json: checksum mismatch" in problems
     assert "report.json contains input locators (full evidence)" in problems
     assert checker.main(["x", str(tmp_path / "results")]) == 1
+
+
+def test_verify_matches_core_genesis_handling(tmp_path):
+    """Regression: Core never adds the genesis coinbase to the UTXO set."""
+    from chainkit import p2pk_script, p2wpkh_script, pubkey
+
+    from bho.verify import run_checks
+
+    blocks = [
+        [coinbase("genesis", [vout(0, p2pk_script(pubkey(9)), "50")])],
+        [coinbase("b1", [vout(0, p2wpkh_script(bytes(20)), "50")])],
+        [coinbase("b2", [vout(0, p2pk_script(pubkey(10)), "50")])],
+    ]
+    node = FakeNode(blocks, real_genesis=True)
+    db = tmp_path / "c.sqlite"
+    with Store(db) as store:
+        run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        result = run_checks(store, node)
+        tracked = store.conn.execute("SELECT COUNT(*), SUM(value_sats) FROM outputs").fetchone()
+    by_name = {c["check"]: c for c in result["checks"]}
+    assert result["status"] == "pass", by_name
+    assert tracked == (2, 10_000_000_000)
+    assert node.utxo_stats(2)["txouts"] == 2
