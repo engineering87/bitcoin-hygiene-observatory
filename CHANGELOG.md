@@ -24,6 +24,7 @@ All notable changes to this project are documented in this file. The format foll
 - Mainnet fixture capture script and fixture tests, and a validation document with independent published estimates.
 - Dockerfiles and docker compose for the tool and a checksum-verified Bitcoin Core node; container image with provenance attestation; release provenance; CodeQL and OpenSSF Scorecard workflows.
 - Results licensed under CC BY 4.0.
+- Project website (`website/`) published with the results dashboard by the Pages workflow.
 - Detailed quantum exposure: mechanism, value ranges, creation year, distinct keys, hash protected value, and share of issued supply.
 - Script classification and ECDSA (strict and lax DER) and BIP340 signature parsing.
 - Signature extraction for P2PK, P2PKH, P2WPKH, P2SH, P2SH-P2WPKH, P2WSH, bare multisig, and Taproot key and script paths.

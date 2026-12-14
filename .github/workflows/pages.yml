@@ -1,12 +1,15 @@
 name: Results site
 
-# Builds the static results site from the bundles in results/ and publishes
-# it with GitHub Pages. One-time setup: Settings > Pages > Source: GitHub Actions.
+# Publishes the project website (website/) at the site root and the results
+# dashboard built from the bundles in results/ under /results/.
+# One-time setup: Settings > Pages > Source: GitHub Actions.
 
 on:
   push:
     branches: [main]
     paths:
+      - "website/**"
+      - "assets/**"
       - "results/**"
       - "src/bho/site.py"
   workflow_dispatch:
@@ -27,7 +30,12 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install .
-      - run: bho site --results results --out _site
+      - name: Assemble the website
+        run: |
+          mkdir -p _site
+          cp -r website/. _site/
+          cp assets/logo.svg assets/social-preview.png _site/
+          bho site --results results --out _site/results
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

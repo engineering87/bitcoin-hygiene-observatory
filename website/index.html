@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bitcoin Hygiene Observatory</title>
+<meta name="description" content="An open census of how Bitcoin keys and signatures are used: nonce reuse, weak and invalid keys, signature practices, and the unspent value exposed to quantum attacks. Runs on your own node, never recovers keys.">
+<meta property="og:title" content="Bitcoin Hygiene Observatory">
+<meta property="og:description" content="An open census of key and signature hygiene and quantum exposure on the Bitcoin blockchain.">
+<meta property="og:image" content="https://engineering87.github.io/bitcoin-hygiene-observatory/social-preview.png">
+<meta property="og:url" content="https://engineering87.github.io/bitcoin-hygiene-observatory/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+:root {
+  --paper: #F2F5F7;
+  --sheet: #FFFFFF;
+  --ink: #142131;
+  --slate: #566676;
+  --rule: #D3DCE4;
+  --amber: #D98A1E;
+  --amber-wash: #FBE5C2;
+  --link: #1F67AE;
+  --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --measure: 66ch;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+a { color: var(--link); text-underline-offset: 0.18em; }
+a:hover { color: var(--ink); }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; border-radius: 2px; }
+.page { max-width: 1040px; margin: 0 auto; padding: 0 28px; }
+.prose { max-width: var(--measure); }
+
+/* Header */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 22px 0; border-bottom: 1px solid var(--rule); }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; font-size: 1.05rem; }
+.brand img { width: 36px; height: 36px; }
+.top nav { display: flex; gap: 22px; flex-wrap: wrap; font-size: 1rem; }
+.top nav a { color: var(--ink); text-decoration: none; }
+.top nav a:hover { text-decoration: underline; }
+
+/* Hero */
+.hero { padding: 64px 0 0; }
+h1 { font-size: clamp(2.3rem, 5.4vw, 3.6rem); line-height: 1.08; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 22px; max-width: 17ch; }
+.lede { font-size: 1.3rem; line-height: 1.55; color: var(--ink); max-width: 38em; margin: 0 0 30px; }
+.actions { display: flex; gap: 14px; flex-wrap: wrap; }
+.button { display: inline-block; padding: 12px 20px; border-radius: 6px; font-size: 1.02rem; text-decoration: none; border: 1.5px solid var(--ink); }
+.button.primary { background: var(--ink); color: #FFFFFF; }
+.button.primary:hover { background: #24364B; color: #FFFFFF; }
+.button.secondary { color: var(--ink); }
+.button.secondary:hover { background: var(--sheet); }
+
+/* Observation: two signatures sharing r */
+.observation { margin: 52px 0 0; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 28px 30px 22px; }
+.sig { display: grid; grid-template-columns: 1.6em 1fr; column-gap: 18px; row-gap: 6px; align-items: baseline; }
+.sig + .sig { margin-top: 22px; padding-top: 22px; border-top: 1px dashed var(--rule); }
+.sig .who { grid-column: 1 / -1; font-size: 0.98rem; color: var(--slate); }
+.sig .field { font-family: var(--mono); font-size: 0.9rem; color: var(--slate); }
+.sig code { font-family: var(--mono); font-size: 0.95rem; word-break: break-all; letter-spacing: 0.02em; }
+.sig .r code { -webkit-box-decoration-break: clone; box-decoration-break: clone; position: relative; background: linear-gradient(var(--amber-wash), var(--amber-wash)) no-repeat left / var(--reveal, 100%) 100%; padding: 1px 2px; border-radius: 3px; box-shadow: inset 0 -2px 0 var(--amber); }
+@property --reveal { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
+@keyframes reveal { from { --reveal: 0%; } to { --reveal: 100%; } }
+@media (prefers-reduced-motion: no-preference) {
+  .sig .r code { animation: reveal 1.4s 0.5s ease-out both; }
+  .sig + .sig .r code { animation-delay: 0.9s; }
+}
+.observation figcaption { margin-top: 22px; font-size: 1rem; color: var(--slate); max-width: 62ch; }
+.observation figcaption strong { color: var(--ink); font-weight: 600; }
+
+/* Sections */
+section { padding: 56px 0 8px; }
+h2 { font-size: 1.85rem; line-height: 1.2; font-weight: 600; margin: 0 0 16px; letter-spacing: -0.01em; }
+h3 { font-size: 1.2rem; margin: 30px 0 8px; font-weight: 600; }
+p { margin: 0 0 16px; }
+
+/* Rule catalog */
+.catalog { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 1rem; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+.catalog caption { text-align: left; font-size: 0.98rem; color: var(--slate); padding: 0 0 10px; }
+.catalog th, .catalog td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.catalog tbody tr:last-child td { border-bottom: 0; }
+.catalog th { font-weight: 600; background: #F7F9FB; }
+.catalog .group td { background: #F7F9FB; font-weight: 600; }
+.catalog .id { font-family: var(--mono); font-size: 0.88rem; white-space: nowrap; color: var(--slate); }
+.sev { white-space: nowrap; }
+.sev.critical { color: #A33A2E; font-weight: 600; }
+.sev.high { color: #B4552A; }
+
+/* Exposure diagram */
+.exposure { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 22px 0 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--sheet); }
+.exposure div { padding: 18px 20px; }
+.exposure div + div { border-left: 1px solid var(--rule); }
+.exposure h3 { margin: 0 0 6px; font-size: 1.08rem; }
+.exposure p { font-size: 1rem; margin: 0; color: var(--ink); }
+.exposure .state { display: block; font-size: 0.95rem; font-style: italic; margin-bottom: 8px; color: var(--slate); }
+.exposure .exposed .state { color: #A33A2E; }
+.exposure .safe .state { color: #2E7A50; }
+.source { font-size: 0.98rem; color: var(--slate); }
+
+/* Steps: a real sequence */
+.steps { list-style: none; counter-reset: step; padding: 0; margin: 18px 0 0; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 1.6em 1fr; column-gap: 14px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.steps li::before { content: counter(step); font-weight: 600; font-size: 1.3rem; color: var(--amber); line-height: 1.3; }
+.steps li p { margin: 2px 0 0; }
+pre { font-family: var(--mono); font-size: 0.92rem; background: var(--ink); color: #E6EDF3; padding: 18px 20px; border-radius: 8px; overflow-x: auto; line-height: 1.55; margin: 18px 0 0; }
+pre .c { color: #8FA3B8; }
+
+/* Commitments */
+.commitments { margin: 10px 0 0; padding: 0; list-style: none; }
+.commitments li { padding: 12px 0 12px 1.6em; border-top: 1px solid var(--rule); position: relative; }
+.commitments li::before { content: ""; position: absolute; left: 0.2em; top: 1.25em; width: 0.55em; height: 0.55em; border: 2px solid var(--amber); border-radius: 50%; }
+.commitments strong { font-weight: 600; }
+
+.cite pre { background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); white-space: pre-wrap; }
+footer { margin-top: 64px; padding: 28px 0 48px; border-top: 1px solid var(--rule); font-size: 0.98rem; color: var(--slate); display: flex; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+footer a { color: var(--slate); }
+
+@media (max-width: 760px) {
+  body { font-size: 1.06rem; }
+  .page { padding: 0 18px; }
+  .top { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .hero { padding-top: 40px; }
+  .lede { font-size: 1.15rem; }
+  .observation { padding: 20px 18px 16px; }
+  .sig { grid-template-columns: 1.2em 1fr; column-gap: 10px; }
+  .sig code { font-size: 0.86rem; }
+  .exposure { grid-template-columns: 1fr; }
+  .exposure div + div { border-left: 0; border-top: 1px solid var(--rule); }
+  .catalog thead { display: none; }
+  .catalog tr, .catalog td { display: block; }
+  .catalog .sev-col { display: none; }
+  .catalog .id { padding-bottom: 0; border-bottom: 0; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <a class="brand" href="./"><img src="logo.svg" alt="" width="36" height="36">Bitcoin Hygiene Observatory</a>
+    <nav aria-label="Main">
+      <a href="#measures">What it measures</a>
+      <a href="#quantum">Quantum exposure</a>
+      <a href="#run">Run it</a>
+      <a href="results/">Results</a>
+      <a href="https://github.com/engineering87/bitcoin-hygiene-observatory">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <h1>See how Bitcoin keys are really used.</h1>
+      <p class="lede">The Observatory reads every block from your own Bitcoin Core node and measures the cryptographic hygiene of the whole chain: reused and predictable nonces, weak and invalid keys, unsafe signature practices, and the value that a future quantum computer could reach. Every number states its denominator and can be checked against the node.</p>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/engineering87/bitcoin-hygiene-observatory">Get the code on GitHub</a>
+        <a class="button secondary" href="results/">Browse published results</a>
+      </div>
+
+      <figure class="observation" aria-label="Two signatures by the same key that share the same r value">
+        <div class="sig">
+          <span class="who">Signature 1, key A, message 1</span>
+          <span class="field">r</span><span class="r"><code>09abc3f12fb47ce22bcc454c461796a776d1993d8215f7169bc59d79dcc83800</code></span>
+          <span class="field">s</span><code>03a012c082da108cbf0e80e3e72aa0e3018fc36673e4642732461a52a7b5b268</code>
+        </div>
+        <div class="sig">
+          <span class="who">Signature 2, key A, message 2</span>
+          <span class="field">r</span><span class="r"><code>09abc3f12fb47ce22bcc454c461796a776d1993d8215f7169bc59d79dcc83800</code></span>
+          <span class="field">s</span><code>1e8e7a9ae038fc6cee4151ba38b4cd3c575d78be8b92bd9da3545efdbb2d3189</code>
+        </div>
+        <figcaption><strong>Same key, same r, different messages.</strong> The signer reused its secret nonce, and anyone who sees both signatures can compute the private key with school algebra. The Observatory finds these pairs on chain. It never computes the key. These two signatures were made for this page with a throwaway test key.</figcaption>
+      </figure>
+    </div>
+
+    <section id="measures">
+      <div class="prose">
+        <h2>What it measures</h2>
+        <p>Fifteen documented rules, each a deterministic query over data that anyone can read from the chain. Signatures are compared across ECDSA and Schnorr, so a nonce reused between the two schemes is found too.</p>
+      </div>
+      <table class="catalog">
+        <caption>The rule catalog. Full definitions, conditions, and known false positives are in the documentation.</caption>
+        <thead><tr><th>Rule</th><th>What it detects</th><th class="sev-col">Severity</th></tr></thead>
+        <tbody>
+          <tr class="group"><td colspan="3">Nonces</td></tr>
+          <tr><td class="id">KH-NR-001</td><td>The same nonce used twice by one key: the private key can be computed</td><td class="sev-col"><span class="sev critical">critical</span></td></tr>
+          <tr><td class="id">KH-NR-002</td><td>The same nonce shared by different keys: a broken random number source</td><td class="sev-col"><span class="sev high">high</span></td></tr>
+          <tr><td class="id">KH-NR-003</td><td>A repeated nonce in multisig or script spends</td><td class="sev-col"><span class="sev high">high</span></td></tr>
+          <tr><td class="id">KH-NR-004</td><td>A publicly known nonce: one signature is enough to reveal the key</td><td class="sev-col"><span class="sev critical">critical</span></td></tr>
+          <tr class="group"><td colspan="3">Signature practice</td></tr>
+          <tr><td class="id">KH-SIG-001 to 006</td><td>High-S and non-strict DER signatures, SIGHASH_NONE, the SIGHASH_SINGLE bug, duplicate signatures, and non-standard sighash bytes</td><td class="sev-col"><span class="sev">info to high</span></td></tr>
+          <tr class="group"><td colspan="3">Keys</td></tr>
+          <tr><td class="id">KH-KEY-001 to 004</td><td>Uncompressed keys, keys reused across transactions, keys with a trivially small private key, and outputs locked to keys that are not valid curve points</td><td class="sev-col"><span class="sev">info to high</span></td></tr>
+          <tr class="group"><td colspan="3">Exposure</td></tr>
+          <tr><td class="id">KH-QX-001</td><td>Unspent value whose public key is already visible on chain</td><td class="sev-col"><span class="sev">medium</span></td></tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p style="margin-top:18px">Each report puts findings in proportion: how many inputs were examined, how many yielded a signature, the share of low-R and Schnorr signatures, sighash types, and yearly and monthly series. <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/rules.md">Read the rule definitions</a>.</p>
+      </div>
+    </section>
+
+    <section id="quantum">
+      <div class="prose">
+        <h2>Quantum exposure, measured from the chain</h2>
+        <p>A cryptographically relevant quantum computer could derive a private key from its public key. Most coins hide that key behind a hash until they are spent. The Observatory counts the unspent value whose key is already public, and separates the part exposed by design from the part exposed because an address was reused.</p>
+      </div>
+      <div class="exposure">
+        <div class="exposed">
+          <span class="state">exposed by design</span>
+          <h3>P2PK, bare multisig, Taproot</h3>
+          <p>The public key is written in the output itself. This includes the early coins of 2009 and 2010.</p>
+        </div>
+        <div class="exposed">
+          <span class="state">exposed by reuse</span>
+          <h3>Reused addresses</h3>
+          <p>A spend reveals the key behind a hash. Any coins left at, or sent again to, that address stay exposed.</p>
+        </div>
+        <div class="safe">
+          <span class="state">hash protected</span>
+          <h3>Unspent, never reused</h3>
+          <p>Only the hash is known. The key appears when the coins move, ideally to a quantum resistant output.</p>
+        </div>
+      </div>
+      <div class="prose">
+        <p>Reports break exposure down by output type, value, creation year, and how long the coins have not moved, and compare it with the issued supply. Long dormant exposed coins matter most: their keys may be lost, so they can never migrate.</p>
+        <p class="source">For scale, Glassnode estimated in 2026 that 6.04 million BTC, 30.2% of the issued supply, sit behind visible public keys. The Observatory publishes its own figures with open code and compares them with such estimates in its <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/validation.md">validation notes</a>.</p>
+      </div>
+    </section>
+
+    <section id="run">
+      <div class="prose">
+        <h2>Run it on your own node</h2>
+        <p>You need Python 3.10 or later and a synced, unpruned Bitcoin Core node. Nothing leaves your machine.</p>
+        <ol class="steps">
+          <li><div><strong>Scan</strong><p>Read every block from genesis with parallel workers. Interrupted runs resume where they stopped.</p></div></li>
+          <li><div><strong>Verify</strong><p>Compare the census with totals the node computes itself: transaction counts and the UTXO set.</p></div></li>
+          <li><div><strong>Report</strong><p>Get Markdown, JSON, and CSV reports with rates, distributions, and series.</p></div></li>
+          <li><div><strong>Publish</strong><p>Export a redacted, checksummed bundle with a provenance manifest.</p></div></li>
+        </ol>
+      </div>
+<pre><span class="c"># install the command line tool from GitHub</span>
+pip install git+https://github.com/engineering87/bitcoin-hygiene-observatory
+
+bho scan   --db census.sqlite --workers 4
+bho verify --db census.sqlite
+bho report --db census.sqlite --output report.md
+bho export --db census.sqlite --node-info --out results/main-0-930000-2027-01-15</pre>
+      <div class="prose">
+        <p style="margin-top:18px">A full history takes one to three days and roughly 400 to 600 GB of disk; these are estimates until the first published run. The <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/mainnet-runbook.md">mainnet runbook</a> covers hardware, node settings, a one year pilot, Docker, and Azure.</p>
+      </div>
+    </section>
+
+    <section id="trust">
+      <div class="prose">
+        <h2>Built to be trusted</h2>
+        <ul class="commitments">
+          <li><strong>No key recovery, by design.</strong> The code never computes message digests or private keys and moves no funds. Detecting a weakness is not exploiting it.</li>
+          <li><strong>Redacted by default.</strong> Published results never list the inputs behind a finding. Full evidence is for private disclosure to affected vendors.</li>
+          <li><strong>Checked against the node.</strong> Every published run records the result of <code>bho verify</code>.</li>
+          <li><strong>Reproducible.</strong> Each bundle states the tool, schema, and Bitcoin Core versions, the last block hash, and a checksum for every file.</li>
+          <li><strong>Small and auditable.</strong> No runtime dependencies, strict typing, fuzzed parsers, a coverage gate, and a weekly test against a real Bitcoin Core node.</li>
+        </ul>
+        <p style="margin-top:16px"><a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/ETHICS.md">Read the ethics policy</a> and the <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/methodology.md">methodology</a>.</p>
+      </div>
+    </section>
+
+    <section id="results">
+      <div class="prose">
+        <h2>Results</h2>
+        <p>Every census run is published as an open data bundle under CC BY 4.0, with an interactive summary. The first mainnet run is in preparation.</p>
+        <p><a class="button secondary" href="results/">Open the results</a></p>
+      </div>
+    </section>
+
+    <section id="cite" class="cite">
+      <div class="prose">
+        <h2>Cite and contribute</h2>
+        <p>If you use the Observatory or its results, cite the tool version and the height range of the run. New rules start as a proposal on GitHub, together with references and known false positives.</p>
+      </div>
+<pre>Del Re, F. Bitcoin Hygiene Observatory: an open census of Bitcoin key and
+signature hygiene. Software, version 0.1.0.
+https://github.com/engineering87/bitcoin-hygiene-observatory</pre>
+    </section>
+  </main>
+
+  <footer>
+    <span>Created by <a href="https://github.com/engineering87">Francesco Del Re</a>. Code under Apache-2.0, results under CC BY 4.0.</span>
+    <span><a href="https://github.com/engineering87/bitcoin-hygiene-observatory/security/advisories/new">Report a vulnerability</a></span>
+  </footer>
+</div>
+</body>
+</html>
