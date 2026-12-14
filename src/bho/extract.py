@@ -1,0 +1,345 @@
+"""Extraction of signature and output facts from decoded transactions.
+
+Input is the JSON shape returned by Bitcoin Core ``getblock <hash> 3``,
+where every non-coinbase input carries its ``prevout``. The extractor turns
+each transaction into plain records that the store can persist.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+from . import curve
+from . import script as sc
+from .script import OutputClass
+from .sig import SIGHASH_SINGLE, Signature, parse_ecdsa, parse_schnorr
+
+# Output classes whose key, key hash, or script hash is recorded for the
+# exposure census. Unspent rows only: rows are deleted when spent.
+TRACKED_OUTPUTS = frozenset(
+    {
+        OutputClass.P2PK,
+        OutputClass.P2MS,
+        OutputClass.P2TR,
+        OutputClass.P2PKH,
+        OutputClass.P2WPKH,
+        OutputClass.P2SH,
+        OutputClass.P2WSH,
+    }
+)
+
+
+class MissingPrevoutError(ValueError):
+    """A non-coinbase input has no prevout (pruned node or old Core)."""
+
+
+@dataclass(frozen=True)
+class SigRecord:
+    txid: bytes
+    tx_index: int
+    vin: int
+    sig_index: int
+    height: int
+    input_type: str
+    signature: Signature
+    pubkey: bytes | None
+    legacy: bool
+    sighash_single_bug: bool
+    trivial_nonce: str | None = None
+    trivial_key: str | None = None
+
+
+@dataclass(frozen=True)
+class OutputRecord:
+    txid: bytes
+    n: int
+    height: int
+    value_sats: int
+    cls: OutputClass
+    key: bytes | None
+    invalid_key: bool = False
+    trivial_key: str | None = None
+
+
+@dataclass
+class TxFacts:
+    signatures: list[SigRecord] = field(default_factory=list)
+    outputs: list[OutputRecord] = field(default_factory=list)
+    spends: list[tuple[bytes, int]] = field(default_factory=list)
+    revealed_key_hashes: list[bytes] = field(default_factory=list)
+    revealed_script_hashes: list[bytes] = field(default_factory=list)
+    transactions: int = 0
+    inputs: int = 0
+    # prevout class -> [inputs, inputs with at least one extracted signature]
+    coverage: dict[str, list[int]] = field(default_factory=dict)
+
+    def count_input(self, cls: str, signed: bool) -> None:
+        entry = self.coverage.setdefault(cls, [0, 0])
+        entry[0] += 1
+        entry[1] += int(signed)
+
+    def merge(self, other: TxFacts) -> None:
+        self.signatures.extend(other.signatures)
+        self.outputs.extend(other.outputs)
+        self.spends.extend(other.spends)
+        self.revealed_key_hashes.extend(other.revealed_key_hashes)
+        self.revealed_script_hashes.extend(other.revealed_script_hashes)
+        self.transactions += other.transactions
+        self.inputs += other.inputs
+        for cls, (n, signed) in other.coverage.items():
+            entry = self.coverage.setdefault(cls, [0, 0])
+            entry[0] += n
+            entry[1] += signed
+
+
+def btc_to_sats(value: Any) -> int:
+    """Convert a Core JSON amount to satoshis without float rounding."""
+    amount = value if isinstance(value, Decimal) else Decimal(str(value))
+    return int((amount * 100_000_000).to_integral_value())
+
+
+def _hex(value: str | None) -> bytes:
+    return bytes.fromhex(value) if value else b""
+
+
+def _strip_annex(witness: list[bytes]) -> list[bytes]:
+    if len(witness) >= 2 and witness[-1][:1] == b"\x50":
+        return witness[:-1]
+    return witness
+
+
+def _reveals_keys(script: bytes) -> bool:
+    """Return ``True`` if a redeem or witness script contains a public key."""
+    ops = sc.decode(script)
+    if ops is None:
+        return False
+    return any(op.data is not None and sc.is_pubkey(op.data) for op in ops)
+
+
+class _Collector:
+    """Accumulates signatures for one input."""
+
+    def __init__(
+        self, tx: TxFacts, txid: bytes, tx_index: int, vin: int, height: int, n_outputs: int
+    ):
+        self.tx = tx
+        self.txid = txid
+        self.tx_index = tx_index
+        self.vin = vin
+        self.height = height
+        self.n_outputs = n_outputs
+        self.index = 0
+
+    def add(
+        self, signature: Signature | None, pubkey: bytes | None, input_type: str, legacy: bool
+    ) -> None:
+        if signature is None:
+            return
+        bug = (
+            signature.scheme == "ecdsa"
+            and legacy
+            and signature.base_sighash == SIGHASH_SINGLE
+            and self.vin >= self.n_outputs
+        )
+        x = curve.key_x(pubkey) if pubkey is not None else None
+        self.tx.signatures.append(
+            SigRecord(
+                txid=self.txid,
+                tx_index=self.tx_index,
+                vin=self.vin,
+                sig_index=self.index,
+                height=self.height,
+                input_type=input_type,
+                signature=signature,
+                pubkey=pubkey,
+                legacy=legacy,
+                sighash_single_bug=bug,
+                trivial_nonce=curve.trivial_label(signature.nonce),
+                trivial_key=curve.trivial_label(x) if x is not None else None,
+            )
+        )
+        self.index += 1
+
+    def scan_ecdsa(self, items: list[bytes], input_type: str, legacy: bool) -> None:
+        for item in items:
+            self.add(parse_ecdsa(item, strict_only=True), None, input_type, legacy)
+
+
+def _witness_script_input(col: _Collector, witness: list[bytes], input_type: str) -> bool:
+    """Extract signatures from a P2WSH style witness. Return ``True`` if keys show."""
+    if not witness:
+        return False
+    witness_script = witness[-1]
+    reveals = _reveals_keys(witness_script)
+    if not sc.has_checksig(witness_script):
+        return reveals
+    single = sc.single_key_witness_script(witness_script)
+    if single is not None and len(witness) == 2:
+        col.add(parse_ecdsa(witness[0]), single, input_type, legacy=False)
+        return reveals
+    col.scan_ecdsa(witness[:-1], input_type, legacy=False)
+    return reveals
+
+
+def _taproot_input(col: _Collector, output_key: bytes, witness: list[bytes]) -> None:
+    stack = _strip_annex(witness)
+    if len(stack) == 1:
+        col.add(parse_schnorr(stack[0]), output_key, "p2tr-key", legacy=False)
+        return
+    if len(stack) < 2:
+        return
+    tapscript = stack[-2]
+    budget = sc.count_checksig(tapscript)
+    if budget == 0:
+        return
+    single = sc.single_key_tapscript(tapscript)
+    if single is not None and len(stack) == 3:
+        col.add(parse_schnorr(stack[0]), single, "p2tr-script", legacy=False)
+        return
+    candidates = [item for item in stack[:-2] if len(item) in (64, 65)]
+    for item in candidates[:budget]:
+        col.add(parse_schnorr(item), None, "p2tr-script", legacy=False)
+
+
+def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
+    """Extract one input. Return the class of the spent output."""
+    prevout = vin_obj.get("prevout")
+    if prevout is None:
+        raise MissingPrevoutError(
+            f"input {vin_obj.get('txid')}:{vin_obj.get('vout')} at height {col.height} has no "
+            "prevout; an unpruned Bitcoin Core node, version 25.0 or later, is required"
+        )
+    tx.spends.append((bytes.fromhex(vin_obj["txid"]), int(vin_obj["vout"])))
+    prev_script = _hex(prevout["scriptPubKey"].get("hex"))
+    script_sig = _hex(vin_obj.get("scriptSig", {}).get("hex"))
+    witness = [_hex(w) for w in vin_obj.get("txinwitness", [])]
+    prev = sc.classify(prev_script)
+    cls = prev.cls.value
+    sig_items = sc.pushes(script_sig) if script_sig else []
+
+    if prev.cls is OutputClass.P2PK:
+        if sig_items and len(sig_items) == 1:
+            col.add(parse_ecdsa(sig_items[0]), prev.key, "p2pk", legacy=True)
+        return cls
+
+    if prev.cls is OutputClass.P2PKH:
+        if sig_items and len(sig_items) == 2 and sc.is_pubkey(sig_items[1]):
+            col.add(parse_ecdsa(sig_items[0]), sig_items[1], "p2pkh", legacy=True)
+            if prev.key is not None:
+                tx.revealed_key_hashes.append(prev.key)
+        return cls
+
+    if prev.cls is OutputClass.P2WPKH:
+        if len(witness) == 2 and sc.is_pubkey(witness[1]):
+            col.add(parse_ecdsa(witness[0]), witness[1], "p2wpkh", legacy=False)
+            if prev.key is not None:
+                tx.revealed_key_hashes.append(prev.key)
+        return cls
+
+    if prev.cls is OutputClass.P2MS:
+        if sig_items:
+            col.scan_ecdsa(sig_items[1:], "p2ms", legacy=True)
+        return cls
+
+    if prev.cls is OutputClass.P2WSH:
+        if _witness_script_input(col, witness, "p2wsh") and prev.key is not None:
+            tx.revealed_script_hashes.append(prev.key)
+        return cls
+
+    if prev.cls is OutputClass.P2TR:
+        if prev.key is not None:
+            _taproot_input(col, prev.key, witness)
+        return cls
+
+    if prev.cls is OutputClass.P2SH:
+        if not sig_items:
+            return cls
+        redeem = sig_items[-1]
+        inner = sc.classify(redeem)
+        if inner.cls is OutputClass.P2WPKH:
+            if len(witness) == 2 and sc.is_pubkey(witness[1]):
+                col.add(parse_ecdsa(witness[0]), witness[1], "p2sh-p2wpkh", legacy=False)
+                if inner.key is not None:
+                    tx.revealed_key_hashes.append(inner.key)
+                if prev.key is not None:
+                    tx.revealed_script_hashes.append(prev.key)
+            return cls
+        if inner.cls is OutputClass.P2WSH:
+            if _witness_script_input(col, witness, "p2sh-p2wsh"):
+                if prev.key is not None:
+                    tx.revealed_script_hashes.append(prev.key)
+                if inner.key is not None:
+                    tx.revealed_script_hashes.append(inner.key)
+            return cls
+        if _reveals_keys(redeem) and prev.key is not None:
+            tx.revealed_script_hashes.append(prev.key)
+        if not sc.has_checksig(redeem):
+            return cls
+        if inner.cls is OutputClass.P2PK and len(sig_items) == 2:
+            col.add(parse_ecdsa(sig_items[0]), inner.key, "p2sh", legacy=True)
+            return cls
+        col.scan_ecdsa(sig_items[:-1], "p2sh", legacy=True)
+        return cls
+
+    # Nonstandard or unknown templates: scan only when the locking script
+    # can check signatures at all, and only accept strict encodings.
+    if sig_items and sc.has_checksig(prev_script):
+        col.scan_ecdsa(sig_items, "other", legacy=True)
+    return cls
+
+
+def _key_quality(c: sc.Classified) -> tuple[bool, str | None]:
+    """Return (unspendable because of invalid keys, trivial key label) for outputs
+    that carry public keys directly."""
+    if c.cls in (OutputClass.P2PK, OutputClass.P2TR) and c.key is not None:
+        x = curve.key_x(c.key)
+        return not curve.is_valid_pubkey(c.key), curve.trivial_label(x) if x else None
+    if c.cls is OutputClass.P2MS:
+        valid = [k for k in c.pubkeys if curve.is_valid_pubkey(k)]
+        labels = [curve.trivial_label(k[1:33]) for k in valid]
+        return len(valid) < c.required, next((label for label in labels if label), None)
+    return False, None
+
+
+def extract_transaction(tx_obj: dict[str, Any], height: int, tx_index: int = 0) -> TxFacts:
+    """Extract all facts from one transaction of a verbosity 3 block."""
+    facts = TxFacts(transactions=1)
+    txid = bytes.fromhex(tx_obj["txid"])
+    vouts = tx_obj.get("vout", [])
+    for vin_index, vin_obj in enumerate(tx_obj.get("vin", [])):
+        if "coinbase" in vin_obj:
+            continue
+        facts.inputs += 1
+        col = _Collector(facts, txid, tx_index, vin_index, height, len(vouts))
+        cls = _input_facts(facts, vin_obj, col)
+        facts.count_input(cls, col.index > 0)
+    for vout in vouts:
+        spk = _hex(vout["scriptPubKey"].get("hex"))
+        c = sc.classify(spk)
+        if c.cls not in TRACKED_OUTPUTS:
+            continue
+        invalid, trivial = _key_quality(c)
+        facts.outputs.append(
+            OutputRecord(
+                txid=txid,
+                n=int(vout["n"]),
+                height=height,
+                value_sats=btc_to_sats(vout["value"]),
+                cls=c.cls,
+                key=c.key,
+                invalid_key=invalid,
+                trivial_key=trivial,
+            )
+        )
+    return facts
+
+
+def extract_block(block: dict[str, Any]) -> TxFacts:
+    """Extract and merge facts for every transaction in a block."""
+    height = int(block["height"])
+    merged = TxFacts()
+    for tx_index, tx_obj in enumerate(block.get("tx", [])):
+        merged.merge(extract_transaction(tx_obj, height, tx_index))
+    return merged

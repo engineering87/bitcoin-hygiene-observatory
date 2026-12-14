@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+### Added
+
+- Contiguous, resumable block scanning from Bitcoin Core with a reorg guard, parallel worker processes, and RPC retries with backoff.
+- Refusal to scan pruned or still syncing nodes, and a hard failure on inputs without prevout data.
+- Compact storage for full history scans: hashed identifiers, height and position locators, delete-on-spend outputs, and deferred covering indexes.
+- Exposure tracking for P2SH and P2WSH scripts that reveal public keys.
+- Regtest smoke test script, synthetic benchmark script, and a mainnet runbook.
+- Rules for publicly known nonces, trivial private keys, invalid output keys, and non-standard sighash bytes.
+- secp256k1 validity checks for output keys; burned outputs are excluded from exposure.
+- Extraction coverage per spent output class, low-R share, sighash distribution, monthly series, and signatures by input type per period.
+- `bho export`: redacted results bundles with a provenance manifest and SHA-256 checksums.
+- GitHub workflows for CI on Linux, Windows, and macOS, a regtest smoke test against Bitcoin Core, and tagged releases to PyPI.
+- Methodology document, results folder conventions, logo, and social preview image.
+- Detailed quantum exposure: mechanism, value ranges, creation year, distinct keys, hash protected value, and share of issued supply.
+- Script classification and ECDSA (strict and lax DER) and BIP340 signature parsing.
+- Signature extraction for P2PK, P2PKH, P2WPKH, P2SH, P2SH-P2WPKH, P2WSH, bare multisig, and Taproot key and script paths.
+- Rule catalog with fifteen rules covering nonce reuse, signature practices, key practices, and exposed unspent value.
+- Population statistics with denominators, rates, rates per million, and a yearly series.
+- JSON, Markdown, and CSV reports with redacted evidence by default.

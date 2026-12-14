@@ -1,0 +1,230 @@
+"""Command line interface."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import __version__
+from .extract import MissingPrevoutError
+from .report import build_report, export_bundle, render_csv, render_markdown, resolve_locators
+from .rpc import RpcClient, RpcError, credentials_from_env, read_cookie
+from .rules import CATALOG
+from .scanner import ScanError, plan_scan, run_scan
+from .store import Store
+
+DEFAULT_COOKIE = "~/.bitcoin/.cookie"
+
+
+def _default_workers() -> int:
+    return max(1, min(4, (os.cpu_count() or 2) - 1))
+
+
+def _add_rpc_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--rpc-url", default="http://127.0.0.1:8332")
+    parser.add_argument(
+        "--rpc-cookie",
+        default=None,
+        help=f"cookie file (default {DEFAULT_COOKIE} unless BHO_RPC_USER and "
+        "BHO_RPC_PASSWORD are set)",
+    )
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="bho",
+        description="Bitcoin Hygiene Observatory: census of key and signature hygiene.",
+    )
+    p.add_argument("--version", action="version", version=f"bho {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    scan = sub.add_parser("scan", help="scan blocks from a Bitcoin Core node")
+    scan.add_argument("--db", required=True, help="SQLite database path")
+    _add_rpc_options(scan)
+    scan.add_argument("--from", dest="start", type=int, help="first height (new databases)")
+    scan.add_argument("--to", dest="stop", type=int, help="last height (default: safe tip)")
+    scan.add_argument("--min-confirmations", type=int, default=6)
+    scan.add_argument(
+        "--workers",
+        type=int,
+        default=_default_workers(),
+        help="processes that fetch and decode blocks in parallel (default: %(default)s)",
+    )
+    scan.add_argument("--sqlite-cache-mb", type=int, default=256)
+    scan.add_argument("--progress-every", type=int, default=500)
+
+    rep = sub.add_parser("report", help="evaluate rules and write a report")
+    rep.add_argument("--db", required=True)
+    rep.add_argument(
+        "--format",
+        choices=("json", "markdown", "csv"),
+        default="markdown",
+        help="csv writes the yearly or monthly series only (see --period)",
+    )
+    rep.add_argument(
+        "--evidence",
+        choices=("redacted", "full"),
+        default="redacted",
+        help="redacted (default) omits input references for nonce findings",
+    )
+    rep.add_argument(
+        "--period",
+        choices=("year", "month"),
+        default="year",
+        help="series granularity for --format csv (default: year)",
+    )
+    rep.add_argument("--max-evidence", type=int, default=25)
+    rep.add_argument(
+        "--resolve-txids",
+        action="store_true",
+        help="with full evidence, ask the node to turn locators into txid:vin",
+    )
+    _add_rpc_options(rep)
+    rep.add_argument("--sqlite-cache-mb", type=int, default=1024)
+    rep.add_argument("--output", help="write to this file instead of stdout")
+
+    exp = sub.add_parser(
+        "export",
+        help="write a publishable results bundle (redacted evidence only)",
+    )
+    exp.add_argument("--db", required=True)
+    exp.add_argument("--out", required=True, help="new or empty output folder")
+    exp.add_argument(
+        "--node-info",
+        action="store_true",
+        help="record the Bitcoin Core version and tip in the manifest (needs RPC access)",
+    )
+    _add_rpc_options(exp)
+    exp.add_argument("--sqlite-cache-mb", type=int, default=1024)
+
+    sub.add_parser("rules", help="list the rule catalog")
+
+    st = sub.add_parser("status", help="show database coverage")
+    st.add_argument("--db", required=True)
+    return p
+
+
+def _node(args: argparse.Namespace) -> RpcClient:
+    if args.rpc_cookie:
+        user, password = read_cookie(args.rpc_cookie)
+    else:
+        user, password = credentials_from_env() or read_cookie(DEFAULT_COOKIE)
+    return RpcClient(args.rpc_url, user, password)
+
+
+def _cmd_scan(args: argparse.Namespace) -> int:
+    node = _node(args)
+    with Store(args.db, cache_mb=args.sqlite_cache_mb) as store:
+        plan = plan_scan(node, store, args.start, args.stop, args.min_confirmations)
+        if plan.start > plan.stop:
+            print(f"nothing to scan: next height {plan.start}, safe tip {plan.stop}")
+            return 0
+        print(
+            f"scanning {plan.chain} heights {plan.start} to {plan.stop} (tip {plan.tip}) "
+            f"with {args.workers} worker(s); Ctrl+C stops safely and the next run resumes",
+            file=sys.stderr,
+            flush=True,
+        )
+        written = run_scan(
+            node, store, plan, progress_every=args.progress_every, workers=args.workers
+        )
+    print(f"done: {written} blocks written to {args.db}")
+    return 0
+
+
+def _require_db(path: str) -> None:
+    if not Path(path).is_file():
+        raise ScanError(f"database {path} does not exist; run bho scan first")
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    _require_db(args.db)
+    if args.evidence == "full":
+        print(
+            "warning: full evidence lists the inputs behind nonce findings. Read ETHICS.md "
+            "before sharing such a report.",
+            file=sys.stderr,
+        )
+    if args.resolve_txids and args.evidence != "full":
+        print("error: --resolve-txids requires --evidence full", file=sys.stderr)
+        return 2
+    with Store(args.db, cache_mb=args.sqlite_cache_mb) as store:
+        if not store.indexes_ready():
+            print(
+                "building indexes (one time after each scan; hours on a full chain)",
+                file=sys.stderr,
+                flush=True,
+            )
+        report = build_report(store, evidence=args.evidence, max_evidence=args.max_evidence)
+    if args.resolve_txids:
+        resolve_locators(report, _node(args))
+    if args.format == "json":
+        text = json.dumps(report, indent=2) + "\n"
+    elif args.format == "csv":
+        text = render_csv(report, args.period)
+    else:
+        text = render_markdown(report)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    _require_db(args.db)
+    node = _node(args) if args.node_info else None
+    with Store(args.db, cache_mb=args.sqlite_cache_mb) as store:
+        if not store.indexes_ready():
+            print("building indexes (one time after each scan)", file=sys.stderr, flush=True)
+        manifest = export_bundle(store, args.out, node)
+    cov = manifest["coverage"]
+    print(
+        f"bundle written to {args.out}: heights {cov['from_height']} to {cov['to_height']}, "
+        f"{len(manifest['files'])} files, verify with: sha256sum -c SHA256SUMS"
+    )
+    return 0
+
+
+def _cmd_rules(_: argparse.Namespace) -> int:
+    for rule in CATALOG:
+        print(f"{rule.id}  [{rule.severity}]  {rule.title}")
+        print(f"    {rule.summary}")
+    return 0
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    _require_db(args.db)
+    with Store(args.db) as store:
+        cov = store.coverage()
+        cov["chain"] = store.get_meta("chain")
+        cov["indexes_ready"] = store.indexes_ready()
+        cov["database_bytes"] = sum(
+            p.stat().st_size
+            for p in (Path(args.db), Path(f"{args.db}-wal"), Path(f"{args.db}-shm"))
+            if p.exists()
+        )
+    print(json.dumps(cov, indent=2))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    handlers = {
+        "scan": _cmd_scan,
+        "report": _cmd_report,
+        "export": _cmd_export,
+        "rules": _cmd_rules,
+        "status": _cmd_status,
+    }
+    try:
+        return handlers[args.command](args)
+    except KeyboardInterrupt:
+        print("interrupted; completed blocks are saved, run scan again to resume", file=sys.stderr)
+        return 130
+    except (RpcError, ScanError, MissingPrevoutError, OSError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2

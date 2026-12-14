@@ -1,0 +1,466 @@
+"""Report assembly in JSON, Markdown, and CSV."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from . import __version__
+from .rules import classify_nonces, evaluate
+from .stats import SIGNATURE_METRICS, compute_statistics
+from .store import SCHEMA_VERSION, Store
+
+REPORT_SCHEMA_VERSION = "4"
+
+
+def build_report(
+    store: Store, evidence: str = "redacted", max_evidence: int = 25
+) -> dict[str, Any]:
+    """Build the full report object. Builds missing indexes first."""
+    if not store.indexes_ready():
+        store.ensure_indexes()
+    coverage = store.coverage()
+    nonces = classify_nonces(store.conn)
+    rules = evaluate(store.conn, evidence=evidence, max_evidence=max_evidence, nonces=nonces)
+    statistics = compute_statistics(store.conn, nonces)
+    caveats = []
+    if coverage["gaps"]:
+        caveats.append("The scanned range has gaps; all figures are incomplete.")
+    if coverage["from_height"] not in (None, 0):
+        caveats.append(
+            "The scan does not start at genesis; nonce reuse against earlier signatures "
+            "and exposure of earlier outputs are not covered."
+        )
+    return {
+        "report_schema_version": REPORT_SCHEMA_VERSION,
+        "database_schema_version": SCHEMA_VERSION,
+        "tool": {"name": "bitcoin-hygiene-observatory", "version": __version__},
+        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "chain": store.get_meta("chain"),
+        "coverage": coverage,
+        "evidence_mode": evidence,
+        "evidence_locators": "height:tx_index:vin",
+        "caveats": caveats,
+        "statistics": statistics,
+        "rules": rules,
+    }
+
+
+def resolve_locators(report: dict[str, Any], node: Any) -> int:
+    """Replace ``height:tx_index:vin`` locators with ``txid:vin`` using the node.
+
+    Returns the number of locators resolved. Each distinct block is fetched
+    once with ``getblock <hash> 1``.
+    """
+    cache: dict[int, list[str]] = {}
+
+    def txids(height: int) -> list[str]:
+        if height not in cache:
+            block_hash = node.call("getblockhash", height)
+            cache[height] = list(node.call("getblock", block_hash, 1)["tx"])
+        return cache[height]
+
+    def convert(locators: list[str]) -> list[str]:
+        out = []
+        for loc in locators:
+            height, tx_index, vin = (int(x) for x in loc.split(":"))
+            out.append(f"{txids(height)[tx_index]}:{vin}")
+        return out
+
+    resolved = 0
+    for rule in report["rules"]:
+        result = rule["result"]
+        for group in [*result.get("groups", []), *result.get("by_nonce", [])]:
+            if "inputs" in group:
+                group["inputs"] = convert(group["inputs"])
+                resolved += len(group["inputs"])
+        if "sample_inputs" in result:
+            result["sample_inputs"] = convert(result["sample_inputs"])
+            resolved += len(result["sample_inputs"])
+    report["evidence_locators"] = "txid:vin"
+    return resolved
+
+
+def _btc(sats: int) -> str:
+    return f"{sats / 100_000_000:,.8f} BTC"
+
+
+def _pct(ratio: float | None, digits: int = 4) -> str:
+    return "n/a" if ratio is None else f"{ratio * 100:.{digits}f}%"
+
+
+def _rule(report: dict[str, Any], rule_id: str) -> dict[str, Any]:
+    return next(r for r in report["rules"] if r["id"] == rule_id)
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    """Render a human readable summary of a report object."""
+    cov = report["coverage"]
+    stats = report["statistics"]
+    lines = [
+        "# Bitcoin Hygiene Observatory report",
+        "",
+        f"- Tool: bitcoin-hygiene-observatory {report['tool']['version']}",
+        f"- Chain: {report['chain']}",
+        f"- Heights: {cov['from_height']} to {cov['to_height']} ({cov['blocks_scanned']} blocks)",
+        f"- Last block hash: `{cov['to_block_hash']}`",
+        f"- Evidence mode: {report['evidence_mode']}",
+        f"- Generated: {report['generated_at']}",
+        "",
+    ]
+    if report["caveats"]:
+        lines += ["## Caveats", "", *[f"- {c}" for c in report["caveats"]], ""]
+    lines += _key_figures(report)
+    lines += _coverage_table(stats)
+    lines += _rates_table(stats)
+    lines += _distribution("Signatures by input type", stats["signatures_by_input_type"])
+    lines += _distribution("Signatures by sighash type", stats["signatures_by_sighash"])
+    lines += _rule_summary(report)
+    lines += _nonce_sections(report)
+    lines += _quantum_section(_rule(report, "KH-QX-001")["result"])
+    lines += _yearly_table(stats["yearly"])
+    lines += _yearly_types(stats["yearly"])
+    return "\n".join(lines)
+
+
+def _key_figures(report: dict[str, Any]) -> list[str]:
+    stats = report["statistics"]
+    pop = stats["population"]
+    sig = stats["signatures"]
+    nr = stats["nonce_reuse"]
+    qx = _rule(report, "KH-QX-001")["result"]
+    known = _rule(report, "KH-NR-004")["result"]
+    burned = _rule(report, "KH-KEY-004")["result"]["total"]
+    return [
+        "## Key figures",
+        "",
+        "| Measure | Value |",
+        "| --- | ---: |",
+        f"| Blocks examined | {pop['blocks']:,} |",
+        f"| Transactions | {pop['transactions']:,} |",
+        f"| Inputs (excluding coinbase) | {pop['inputs']:,} |",
+        f"| Signatures extracted | {sig['signatures']:,} |",
+        f"| Inputs with an extracted signature | "
+        f"{_pct(stats['extraction_coverage']['share_with_signature'], 2)} |",
+        f"| Schnorr share of signatures | {_pct(sig['schnorr_share'], 2)} |",
+        f"| Signatures with attributed key | {_pct(sig['attributed_share'], 2)} |",
+        f"| Distinct attributed keys | {pop['distinct_attributed_keys']:,} |",
+        f"| Repeated nonce groups (KH-NR-001 to 003) | {nr['flagged_groups']:,} |",
+        f"| Keys in repeated nonce groups | {nr['keys_in_flagged_groups']:,} "
+        f"({_pct(nr['share_of_attributed_keys'], 4)}) |",
+        f"| Signatures with a publicly known nonce | {known['signatures']:,} |",
+        f"| Quantum exposed unspent value | {_btc(qx['exposed_unspent_total']['value_sats'])} |",
+        f"| Exposed share of issued supply | {_pct(qx['exposed_share_of_issued_supply'], 2)} |",
+        f"| Burned to invalid keys | {_btc(burned['value_sats'])} |",
+        "",
+    ]
+
+
+def _coverage_table(stats: dict[str, Any]) -> list[str]:
+    cov = stats["extraction_coverage"]
+    lines = [
+        "## Extraction coverage",
+        "",
+        "Share of inputs, by the class of the output they spend, from which at least one "
+        "signature was extracted.",
+        "",
+        "| Spent output class | Inputs | With signature | Share |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for cls, c in cov["by_spent_output_class"].items():
+        lines.append(
+            f"| {cls} | {c['inputs']:,} | {c['with_signature']:,} | "
+            f"{_pct(c['share_with_signature'], 2)} |"
+        )
+    lines += [
+        f"| total | {cov['inputs']:,} | {cov['with_signature']:,} | "
+        f"{_pct(cov['share_with_signature'], 2)} |",
+        "",
+        f"_{cov['note']}_",
+        "",
+    ]
+    return lines
+
+
+def _rates_table(stats: dict[str, Any]) -> list[str]:
+    lines = [
+        "## Signature practice rates",
+        "",
+        "| Metric | Count | Denominator | Rate | Per million |",
+        "| --- | ---: | --- | ---: | ---: |",
+    ]
+    for m in stats["signatures"]["metrics"].values():
+        per_million = "n/a" if m["per_million"] is None else f"{m['per_million']:,.1f}"
+        lines.append(
+            f"| {m['label']} | {m['count']:,} | {m['denominator']} | {_pct(m['rate'])} | "
+            f"{per_million} |"
+        )
+    return [*lines, ""]
+
+
+def _distribution(title: str, table: dict[str, dict[str, Any]]) -> list[str]:
+    lines = [f"## {title}", "", "| Type | Signatures | Share |", "| --- | ---: | ---: |"]
+    for name, row in sorted(table.items(), key=lambda kv: -kv[1]["signatures"]):
+        lines.append(f"| {name} | {row['signatures']:,} | {_pct(row['share'], 2)} |")
+    return [*lines, ""]
+
+
+def _rule_summary(report: dict[str, Any]) -> list[str]:
+    lines = [
+        "## Rule summary",
+        "",
+        "| Rule | Severity | Title | Findings |",
+        "| --- | --- | --- | ---: |",
+    ]
+    for rule in report["rules"]:
+        lines.append(
+            f"| {rule['id']} | {rule['severity']} | {rule['title']} | {rule['findings']:,} |"
+        )
+    return [*lines, ""]
+
+
+def _nonce_sections(report: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    for rule in report["rules"]:
+        if rule["category"] != "nonce" or not rule["findings"]:
+            continue
+        lines += [f"## {rule['id']}: {rule['title']}", ""]
+        if "groups" in rule["result"]:
+            lines += [
+                "| Group | Occurrences | Distinct s | Keys | Unattributed | Heights | Schemes "
+                "| Known nonce |",
+                "| --- | ---: | ---: | ---: | ---: | --- | --- | --- |",
+            ]
+            for g in rule["result"]["groups"]:
+                lines.append(
+                    f"| `{g['group_id']}` | {g['occurrences']} | {g['distinct_s']} | "
+                    f"{g['distinct_pubkeys']} | {g['unattributed']} | "
+                    f"{g['first_height']} to {g['last_height']} | {', '.join(g['schemes'])} | "
+                    f"{g['known_nonce'] or ''} |"
+                )
+        else:
+            lines += [
+                "| Known nonce | Signatures | Distinct keys | Heights |",
+                "| --- | ---: | ---: | --- |",
+            ]
+            for g in rule["result"]["by_nonce"]:
+                lines.append(
+                    f"| {g['nonce']} | {g['signatures']:,} | {g['distinct_keys']:,} | "
+                    f"{g['first_height']} to {g['last_height']} |"
+                )
+        lines.append("")
+    return lines
+
+
+def _quantum_section(qx: dict[str, Any]) -> list[str]:
+    total = qx["exposed_unspent_total"]
+    mech = qx["exposed_by_mechanism"]
+    protected = qx["hash_protected_unspent_total"]
+    lines = [
+        "## Quantum exposure (KH-QX-001)",
+        "",
+        "Unspent value whose public key is already visible on chain. A cryptographically "
+        "relevant quantum computer could derive those keys; value behind an unrevealed hash "
+        "would stay protected until it is spent.",
+        "",
+        "| Measure | Outputs | Value |",
+        "| --- | ---: | ---: |",
+        f"| Exposed, total | {total['outputs']:,} | {_btc(total['value_sats'])} |",
+        f"| Exposed by design (P2PK, bare multisig, Taproot) | "
+        f"{mech['inherent']['outputs']:,} | {_btc(mech['inherent']['value_sats'])} |",
+        f"| Exposed by key or script reuse after a spend | "
+        f"{mech['revealed_by_spend']['outputs']:,} | "
+        f"{_btc(mech['revealed_by_spend']['value_sats'])} |",
+        f"| Hash protected (tracked, not exposed) | {protected['outputs']:,} | "
+        f"{_btc(protected['value_sats'])} |",
+        f"| Burned to invalid keys (excluded) | {qx['burned_invalid_key_total']['outputs']:,} | "
+        f"{_btc(qx['burned_invalid_key_total']['value_sats'])} |",
+        "",
+        f"- Distinct exposed keys or scripts: {qx['distinct_exposed_keys_or_scripts']:,}",
+        f"- Issued supply through the last scanned block: {_btc(qx['issued_supply_sats'])}",
+        f"- Exposed share of issued supply: {_pct(qx['exposed_share_of_issued_supply'], 2)}",
+        f"- Exposed share of tracked unspent value: "
+        f"{_pct(qx['exposed_share_of_tracked_value'], 2)}",
+        "",
+        "### By output class",
+        "",
+        "| Class | Exposed outputs | Exposed value | Tracked unspent outputs | Tracked value |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for cls, tracked in qx["tracked_unspent_by_class"].items():
+        exp = qx["exposed_unspent_by_class"].get(cls, {"outputs": 0, "value_sats": 0})
+        lines.append(
+            f"| {cls} | {exp['outputs']:,} | {_btc(exp['value_sats'])} | "
+            f"{tracked['outputs']:,} | {_btc(tracked['value_sats'])} |"
+        )
+    lines += [
+        "",
+        "### By output value",
+        "",
+        "| Value range | Exposed outputs | Exposed value |",
+        "| --- | ---: | ---: |",
+    ]
+    for b in qx["exposed_by_value"]:
+        lines.append(f"| {b['bucket']} | {b['outputs']:,} | {_btc(b['value_sats'])} |")
+    lines += [
+        "",
+        "### By year the output was created",
+        "",
+        "| Year | Exposed outputs | Exposed value |",
+        "| --- | ---: | ---: |",
+    ]
+    for y in qx["exposed_by_creation_year"]:
+        lines.append(f"| {y['year']} | {y['outputs']:,} | {_btc(y['value_sats'])} |")
+    lines += ["", f"_{qx['scope_note']}_", ""]
+    return lines
+
+
+def _yearly_table(yearly: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Yearly series",
+        "",
+        "Years are UTC calendar years of the block timestamp. The monthly series is in the "
+        "JSON report and in `--format csv --period month`.",
+        "",
+        "| Year | Blocks | Signatures | Schnorr | Low-R | High-S | Repeated nonce | "
+        "Known nonce | SIGHASH_NONE | Exposed value created |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for y in yearly:
+        m = y["metrics"]
+        lines.append(
+            f"| {y['period']} | {y['blocks']:,} | {y['signatures']:,} | "
+            f"{_pct(y['schnorr_share'], 2)} | {_pct(m['low_r']['rate'], 2)} | "
+            f"{_pct(m['high_s']['rate'])} | {m['repeated_nonce']['count']:,} | "
+            f"{m['known_nonce']['count']:,} | {m['sighash_none']['count']:,} | "
+            f"{_btc(y['exposed_unspent_value_sats_created'])} |"
+        )
+    return [*lines, ""]
+
+
+def _yearly_types(yearly: list[dict[str, Any]]) -> list[str]:
+    types = sorted({t for y in yearly for t in y["by_input_type"]})
+    if not types:
+        return []
+    lines = [
+        "## Signatures by input type per year",
+        "",
+        "| Year | " + " | ".join(types) + " |",
+        "| --- | " + " | ".join("---:" for _ in types) + " |",
+    ]
+    for y in yearly:
+        cells = " | ".join(f"{y['by_input_type'].get(t, 0):,}" for t in types)
+        lines.append(f"| {y['period']} | {cells} |")
+    return [*lines, ""]
+
+
+def csv_columns() -> tuple[str, ...]:
+    from .store import INPUT_TYPES
+
+    return (
+        "period",
+        "blocks",
+        "transactions",
+        "inputs",
+        "signatures",
+        "schnorr_share",
+        "attributed_share",
+        *(f"{k}_count" for k, _, _, _ in SIGNATURE_METRICS),
+        *(f"{k}_rate" for k, _, _, _ in SIGNATURE_METRICS),
+        *(f"type_{t}" for t in INPUT_TYPES),
+        "exposed_unspent_outputs_created",
+        "exposed_unspent_value_sats_created",
+    )
+
+
+def render_csv(report: dict[str, Any], period: str = "year") -> str:
+    """Render the yearly or monthly series as CSV, one row per period."""
+    import csv
+    import io
+
+    from .store import INPUT_TYPES
+
+    series = report["statistics"]["yearly" if period == "year" else "monthly"]
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(csv_columns())
+    for y in series:
+        m = y["metrics"]
+        writer.writerow(
+            [
+                y["period"],
+                y["blocks"],
+                y["transactions"],
+                y["inputs"],
+                y["signatures"],
+                "" if y["schnorr_share"] is None else y["schnorr_share"],
+                "" if y["attributed_share"] is None else y["attributed_share"],
+                *(m[k]["count"] for k, _, _, _ in SIGNATURE_METRICS),
+                *("" if m[k]["rate"] is None else m[k]["rate"] for k, _, _, _ in SIGNATURE_METRICS),
+                *(y["by_input_type"].get(t, 0) for t in INPUT_TYPES),
+                y["exposed_unspent_outputs_created"],
+                y["exposed_unspent_value_sats_created"],
+            ]
+        )
+    return buffer.getvalue()
+
+
+BUNDLE_FILES = ("report.md", "report.json", "yearly.csv", "monthly.csv")
+
+
+def export_bundle(store: Store, out_dir: str, node: Any = None) -> dict[str, Any]:
+    """Write a publishable results bundle and return its manifest.
+
+    The bundle always uses redacted evidence. It contains the Markdown and
+    JSON reports, the yearly and monthly CSV series, ``manifest.json`` with
+    provenance, and ``SHA256SUMS`` for verification with ``sha256sum -c``.
+    """
+    import hashlib
+    import json
+    from pathlib import Path
+
+    target = Path(out_dir)
+    if target.exists() and any(target.iterdir()):
+        raise RuntimeError(f"output folder {out_dir} is not empty")
+    target.mkdir(parents=True, exist_ok=True)
+
+    report = build_report(store, evidence="redacted")
+    contents = {
+        "report.md": render_markdown(report),
+        "report.json": json.dumps(report, indent=2) + "\n",
+        "yearly.csv": render_csv(report, "year"),
+        "monthly.csv": render_csv(report, "month"),
+    }
+    files = {}
+    for name in BUNDLE_FILES:
+        data = contents[name].encode("utf-8")
+        (target / name).write_bytes(data)
+        files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+
+    node_info = None
+    if node is not None:
+        network = node.call("getnetworkinfo")
+        chain = node.call("getblockchaininfo")
+        node_info = {
+            "version": network.get("version"),
+            "subversion": network.get("subversion"),
+            "chain": chain.get("chain"),
+            "tip_height": chain.get("blocks"),
+        }
+    manifest = {
+        "bundle_format": "1",
+        "tool": report["tool"],
+        "report_schema_version": report["report_schema_version"],
+        "database_schema_version": report["database_schema_version"],
+        "generated_at": report["generated_at"],
+        "chain": report["chain"],
+        "coverage": report["coverage"],
+        "evidence_mode": "redacted",
+        "caveats": report["caveats"],
+        "node": node_info,
+        "files": files,
+    }
+    (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    sums = "".join(f"{files[name]['sha256']}  {name}\n" for name in BUNDLE_FILES)
+    (target / "SHA256SUMS").write_text(sums, encoding="utf-8")
+    return manifest

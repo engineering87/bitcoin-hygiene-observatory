@@ -1,0 +1,48 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste full evidence reports, keys, nonces, or transaction inputs linked to findings. See ETHICS.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran and the output you got.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: bho
+    attributes:
+      label: bho version
+      placeholder: output of bho --version
+    validations:
+      required: true
+  - type: input
+    id: core
+    attributes:
+      label: Bitcoin Core version and chain
+      placeholder: for example 31.1, mainnet
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and Python version
+      placeholder: for example Ubuntu 24.04, Python 3.12
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of bho status
+      render: json

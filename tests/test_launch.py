@@ -1,0 +1,306 @@
+"""Checks that matter for a long mainnet run."""
+
+import json
+import sqlite3
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+from chainkit import (
+    FakeNode,
+    coinbase,
+    ecdsa_sign,
+    multisig_script,
+    p2sh_script,
+    p2wsh_script,
+    pubkey,
+    push,
+    tx,
+    vin,
+    vout,
+)
+from test_census import node_for_chain
+
+from bho.cli import main
+from bho.report import build_report
+from bho.rpc import RpcClient, RpcError
+from bho.scanner import ScanError, plan_scan, run_scan
+from bho.store import Store
+
+
+def _scan(path, node, workers):
+    with Store(path) as store:
+        plan = plan_scan(node, store, None, None, 1)
+        run_scan(node, store, plan, progress=lambda _: None, workers=workers)
+        report = build_report(store)
+    report.pop("generated_at")
+    return report
+
+
+def test_parallel_scan_matches_sequential(tmp_path):
+    sequential = _scan(tmp_path / "a.sqlite", node_for_chain(), 1)
+    parallel = _scan(tmp_path / "b.sqlite", node_for_chain(), 3)
+    assert json.dumps(sequential, sort_keys=True) == json.dumps(parallel, sort_keys=True)
+
+
+def test_rows_identical_between_modes(tmp_path):
+    _scan(tmp_path / "a.sqlite", node_for_chain(), 1)
+    _scan(tmp_path / "b.sqlite", node_for_chain(), 2)
+    q = "SELECT * FROM signatures ORDER BY height, tx_index, vin, sig_index"
+    a = sqlite3.connect(tmp_path / "a.sqlite").execute(q).fetchall()
+    b = sqlite3.connect(tmp_path / "b.sqlite").execute(q).fetchall()
+    assert a == b and len(a) == 7
+
+
+def test_pruned_and_syncing_nodes_are_rejected(tmp_path):
+    with Store(tmp_path / "c.sqlite") as store:
+        node = node_for_chain()
+        node.pruned = True
+        with pytest.raises(ScanError, match="pruned"):
+            plan_scan(node, store, None, None, 1)
+        node = node_for_chain()
+        node.ibd = True
+        with pytest.raises(ScanError, match="initial block download"):
+            plan_scan(node, store, None, None, 1)
+
+
+def test_indexes_dropped_for_scan_and_rebuilt_for_report(tmp_path):
+    path = tmp_path / "c.sqlite"
+    node = node_for_chain()
+    with Store(path) as store:
+        run_scan(node, store, plan_scan(node, store, None, 1, 1), progress=lambda _: None)
+        build_report(store)
+        assert store.indexes_ready()
+        run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        assert not store.indexes_ready()
+        build_report(store)
+        assert store.indexes_ready()
+
+
+def test_old_schema_is_rejected(tmp_path):
+    path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.execute("INSERT INTO meta VALUES ('schema_version', '2')")
+    conn.commit()
+    conn.close()
+    with pytest.raises(RuntimeError, match="schema 2"):
+        Store(path)
+
+
+def test_script_hash_exposure_end_to_end(tmp_path):
+    keys = [pubkey(1), pubkey(2)]
+    redeem = multisig_script(1, keys)
+    sh = bytes([7]) * 20
+    wsh = bytes([8]) * 32
+    cb = coinbase(
+        "cbx",
+        [
+            vout(0, p2sh_script(sh), "1"),
+            vout(1, p2sh_script(sh), "2"),
+            vout(2, p2wsh_script(wsh), "3"),
+            vout(3, p2wsh_script(wsh), "4"),
+            vout(4, p2sh_script(bytes([9]) * 20), "5"),
+        ],
+    )
+    spend = tx(
+        "spend",
+        [
+            vin(cb["txid"], 0, p2sh_script(sh), b"\x00" + push(ecdsa_sign(1, 1, 3)) + push(redeem)),
+            vin(cb["txid"], 2, p2wsh_script(wsh), witness=[b"", ecdsa_sign(1, 2, 4), redeem]),
+        ],
+        [],
+    )
+    node = FakeNode([[cb], [coinbase("cby", []), spend]])
+    with Store(tmp_path / "c.sqlite") as store:
+        run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        report = build_report(store)
+    exposure = next(r for r in report["rules"] if r["id"] == "KH-QX-001")["result"]
+    assert exposure["exposed_unspent_by_class"] == {
+        "p2sh": {"outputs": 1, "value_sats": 200_000_000},
+        "p2wsh": {"outputs": 1, "value_sats": 400_000_000},
+    }
+    assert exposure["tracked_unspent_by_class"]["p2sh"]["outputs"] == 2
+
+
+class _Flaky(BaseHTTPRequestHandler):
+    calls = 0
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).calls += 1
+        if type(self).calls == 1:
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if type(self).calls == 2:
+            payload = {"result": None, "error": {"code": -28, "message": "Loading"}}
+        else:
+            payload = {"result": "ok", "error": None, "id": body["id"]}
+        raw = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
+def test_rpc_retries_transient_failures():
+    httpd = HTTPServer(("127.0.0.1", 0), _Flaky)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{httpd.server_port}"
+        assert RpcClient(url, "u", "p", backoff=0.01).call("x") == "ok"
+        assert _Flaky.calls == 3
+    finally:
+        httpd.shutdown()
+
+
+def test_rpc_gives_up_on_unreachable_node():
+    client = RpcClient("http://127.0.0.1:9", "u", "p", timeout=1, retries=1, backoff=0.01)
+    with pytest.raises(RpcError, match="gave up"):
+        client.call("getblockcount")
+
+
+def test_cli_status(tmp_path, capsys):
+    path = tmp_path / "c.sqlite"
+    _scan(path, node_for_chain(), 1)
+    assert main(["status", "--db", str(path)]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["blocks_scanned"] == 4 and status["indexes_ready"] is True
+
+
+class _CoreLike(BaseHTTPRequestHandler):
+    """JSON-RPC front for FakeNode with Basic auth, like bitcoind."""
+
+    node = None
+    auth = "Basic X19jb29raWVfXzpzZWNyZXQ="  # __cookie__:secret
+
+    def do_POST(self):
+        if self.headers.get("Authorization") != self.auth:
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        result = type(self).node.call(body["method"], *body["params"])
+        raw = json.dumps(
+            {"result": result, "error": None, "id": body["id"]},
+            default=lambda d: float(d),
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
+def test_cli_end_to_end_over_http(tmp_path, capsys):
+    from http.server import ThreadingHTTPServer
+
+    _CoreLike.node = node_for_chain()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _CoreLike)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    cookie = tmp_path / ".cookie"
+    cookie.write_text("__cookie__:secret")
+    db = str(tmp_path / "census.sqlite")
+    rpc = ["--rpc-url", f"http://127.0.0.1:{httpd.server_port}", "--rpc-cookie", str(cookie)]
+    try:
+        scan = ["scan", "--db", db, *rpc, "--min-confirmations", "1", "--workers", "2"]
+        assert main(scan) == 0
+        assert main(scan) == 0  # nothing left to scan, exits cleanly
+        out = tmp_path / "full.json"
+        report_args = ["report", "--db", db, "--format", "json", "--evidence", "full"]
+        report_args += ["--resolve-txids", *rpc, "--output", str(out)]
+        assert main(report_args) == 0
+        assert main(["report", "--db", db, "--format", "csv"]) == 0
+    finally:
+        httpd.shutdown()
+    report = json.loads(out.read_text())
+    nr1 = next(r for r in report["rules"] if r["id"] == "KH-NR-001")
+    assert nr1["findings"] == 1
+    assert all(len(i.split(":")[0]) == 64 for i in nr1["result"]["groups"][0]["inputs"])
+    assert "2024" in capsys.readouterr().out
+
+
+def test_cli_reports_wrong_credentials(tmp_path, capsys):
+    _CoreLike.node = node_for_chain()
+    httpd = HTTPServer(("127.0.0.1", 0), _CoreLike)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    cookie = tmp_path / ".cookie"
+    cookie.write_text("__cookie__:wrong")
+    try:
+        code = main(
+            [
+                "scan",
+                "--db",
+                str(tmp_path / "c.sqlite"),
+                "--rpc-url",
+                f"http://127.0.0.1:{httpd.server_port}",
+                "--rpc-cookie",
+                str(cookie),
+            ]
+        )
+    finally:
+        httpd.shutdown()
+    assert code == 2
+    assert "401" in capsys.readouterr().err
+
+
+def test_report_and_status_need_existing_database(tmp_path, capsys):
+    missing = str(tmp_path / "missing.sqlite")
+    assert main(["status", "--db", missing]) == 2
+    assert main(["report", "--db", missing]) == 2
+    assert "does not exist" in capsys.readouterr().err
+    assert not (tmp_path / "missing.sqlite").exists()
+
+
+def test_export_bundle(tmp_path, capsys):
+    import hashlib
+
+    db = tmp_path / "c.sqlite"
+    _scan(db, node_for_chain(), 1)
+    out = tmp_path / "bundle"
+    assert main(["export", "--db", str(db), "--out", str(out)]) == 0
+    names = sorted(p.name for p in out.iterdir())
+    assert names == [
+        "SHA256SUMS",
+        "manifest.json",
+        "monthly.csv",
+        "report.json",
+        "report.md",
+        "yearly.csv",
+    ]
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["evidence_mode"] == "redacted" and manifest["node"] is None
+    for line in (out / "SHA256SUMS").read_text().splitlines():
+        digest, name = line.split("  ")
+        assert hashlib.sha256((out / name).read_bytes()).hexdigest() == digest
+    report = json.loads((out / "report.json").read_text())
+    assert report["evidence_mode"] == "redacted"
+    assert all("inputs" not in g for r in report["rules"] for g in r["result"].get("groups", []))
+    # A second export into the same folder is refused.
+    assert main(["export", "--db", str(db), "--out", str(out)]) == 2
+    assert "not empty" in capsys.readouterr().err
+
+
+def test_export_records_node_info(tmp_path):
+    from bho.report import export_bundle
+
+    db = tmp_path / "c.sqlite"
+    _scan(db, node_for_chain(), 1)
+
+    class Node:
+        def call(self, method, *params):
+            if method == "getnetworkinfo":
+                return {"version": 310100, "subversion": "/Satoshi:31.1.0/"}
+            return {"chain": "regtest", "blocks": 3}
+
+    with Store(db) as store:
+        manifest = export_bundle(store, str(tmp_path / "b"), Node())
+    assert manifest["node"]["subversion"] == "/Satoshi:31.1.0/"

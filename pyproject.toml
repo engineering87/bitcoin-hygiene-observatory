@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bitcoin-hygiene-observatory"
+dynamic = ["version"]
+description = "Open, explainable census of key and signature hygiene on the Bitcoin blockchain"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Francesco Del Re" }]
+requires-python = ">=3.10"
+dependencies = []
+keywords = [
+    "bitcoin",
+    "ecdsa",
+    "schnorr",
+    "secp256k1",
+    "nonce reuse",
+    "post-quantum",
+    "quantum exposure",
+    "blockchain analysis",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Information Technology",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security :: Cryptography",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "build>=1.2"]
+
+[project.scripts]
+bho = "bho.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/engineering87/bitcoin-hygiene-observatory"
+Repository = "https://github.com/engineering87/bitcoin-hygiene-observatory"
+Documentation = "https://github.com/engineering87/bitcoin-hygiene-observatory/tree/main/docs"
+Issues = "https://github.com/engineering87/bitcoin-hygiene-observatory/issues"
+Changelog = "https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "bho.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]

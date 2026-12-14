@@ -1,0 +1,48 @@
+# Methodology
+
+This document states how the Bitcoin Hygiene Observatory produces its numbers, so that published results can be read, checked, and reproduced.
+
+## Data source
+
+All data comes from a fully validating, unpruned Bitcoin Core node through JSON-RPC (`getblock` with verbosity 3, which includes the spent output of every input). The node validates every block itself; the Observatory trusts no third party data provider. A scan covers confirmed blocks only, from the first scanned height to a margin of confirmations below the tip (six by default). Mempool and unconfirmed transactions are out of scope.
+
+## Units of analysis
+
+| Unit | Definition |
+| --- | --- |
+| Input | A non-coinbase transaction input. |
+| Signature | An ECDSA or BIP340 signature extracted from an input, parsed from known positions in P2PK, P2PKH, P2WPKH, P2SH-P2WPKH, and Taproot key path spends, and from strictly encoded stack items in multisig, P2SH, P2WSH, and Taproot script path spends whose script contains signature checking opcodes. |
+| Attributed signature | A signature whose public key is known without computing message digests: single-key templates and Taproot key path spends. |
+| Tracked output | A P2PK, bare multisig, P2TR, P2PKH, P2WPKH, P2SH, or P2WSH output created in the scanned range. Only unspent tracked outputs are kept. |
+| Period | UTC calendar year or month of the block header timestamp. |
+
+## Extraction coverage
+
+Not every input carries a signature (hash locks, timelocks, anyone-can-spend scripts), and some non-standard scripts cannot be parsed safely. Every report states, per class of spent output, how many inputs yielded at least one signature. Rates are computed over extracted signatures, so this table defines what the rates represent.
+
+## Identity of values
+
+Nonce commitments, normalized `s` values, and public keys are compared through BLAKE2b digests (12, 8, and 12 bytes). At mainnet scale the probability of any accidental collision is far below one in a billion, so equality results are exact for practical purposes. ECDSA `r` and BIP340 `R` share one index, so a nonce reused across schemes is detected.
+
+## Rules and statistics
+
+Every rule is a deterministic query over the census database; definitions, conditions, and known false positives are in [rules.md](rules.md). Every rate is reported with its count, its denominator (all signatures, ECDSA signatures, or attributed signatures), and a rate per million.
+
+## Quantum exposure
+
+An unspent output counts as exposed when its public key is visible on chain: by design for P2PK, bare multisig, and Taproot, or because a spend revealed the key (P2PKH, P2WPKH) or a script containing keys (P2SH, P2WSH) that the output reuses. Outputs locked to invalid keys are burned and excluded. Shares are given against tracked unspent value and against issued supply, computed exactly from the subsidy schedule through the last scanned height (an upper bound on spendable supply). The census measures exposure; it makes no prediction about when a cryptographically relevant quantum computer will exist.
+
+## Known limitations
+
+- Keys revealed only inside scripts are not linked to key hash outputs of the same key, so exposure is a lower bound.
+- Signing keys in multisig and script path spends are not attributed; repeated nonces there are reported separately (KH-NR-003).
+- The table of publicly known nonces and keys covers `k` from 1 to 1024 and `k = 1/2`.
+- Scans that do not start at genesis miss earlier signatures and outputs; reports state this as a caveat.
+
+## Reproducibility
+
+A published result is a bundle written by `bho export`. Its `manifest.json` records the tool version, database and report schema versions, chain, height range, hash of the last covered block, Bitcoin Core version, and a SHA-256 checksum for every file. Anyone with a synced node can rerun the same tool version over the same range and compare the figures.
+
+## Ethics
+
+Results are published with redacted evidence only. The tool computes no private keys and no message digests. See [ETHICS.md](../ETHICS.md).

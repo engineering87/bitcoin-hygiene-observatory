@@ -1,0 +1,184 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/engineering87/bitcoin-hygiene-observatory/main/assets/logo.svg" alt="Bitcoin Hygiene Observatory logo" width="140">
+</p>
+
+<h1 align="center">Bitcoin Hygiene Observatory</h1>
+
+<p align="center">
+  An open, explainable census of key and signature hygiene and quantum exposure on the Bitcoin blockchain.
+</p>
+
+<p align="center">
+  <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/actions/workflows/ci.yml"><img src="https://github.com/engineering87/bitcoin-hygiene-observatory/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/actions/workflows/regtest.yml"><img src="https://github.com/engineering87/bitcoin-hygiene-observatory/actions/workflows/regtest.yml/badge.svg" alt="Regtest smoke test"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-blue.svg" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/Bitcoin%20Core-25.0%2B-f7931a.svg" alt="Bitcoin Core 25.0+">
+  <img src="https://img.shields.io/badge/runtime%20dependencies-none-brightgreen.svg" alt="No runtime dependencies">
+  <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
+  <a href="ETHICS.md"><img src="https://img.shields.io/badge/key%20recovery-none%20by%20design-success.svg" alt="No key recovery by design"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-it-measures">What it measures</a> ·
+  <a href="docs/methodology.md">Methodology</a> ·
+  <a href="docs/mainnet-runbook.md">Mainnet runbook</a> ·
+  <a href="results/">Results</a> ·
+  <a href="ETHICS.md">Ethics</a>
+</p>
+
+---
+
+The Bitcoin Hygiene Observatory (`bho`) reads every block from your own Bitcoin Core node, extracts every signature and every output whose public key can become visible, and evaluates a fixed catalog of documented rules. Every figure states its denominator, its coverage, and the tool version that produced it, so anyone with a node can reproduce it.
+
+The project measures the health of the ecosystem without attacking it: the code has no path from a finding to a private key.
+
+## Highlights
+
+- **Nonce hygiene.** Repeated ECDSA and Schnorr nonces under one key, across keys, and across schemes, plus nonces equal to publicly known values that reveal a key from a single signature.
+- **Signature and key practices.** High-S, low-R, non-strict DER, unsafe and non-standard sighash types, uncompressed keys, key reuse, trivially weak keys, and keys that are not valid curve points.
+- **Quantum exposure census.** Unspent value behind public keys that are already visible on chain, split by mechanism, output class, value range, and creation year, as a share of tracked value and of issued supply.
+- **Statistics, not anecdotes.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
+- **Built for a full history.** Parallel scanning, compact storage (about 130 bytes per signature with indexes), resumable runs, retries, and reorg protection.
+- **Reproducible publication.** `bho export` writes redacted result bundles with a provenance manifest and checksums.
+- **Zero runtime dependencies.** Python standard library only; 59 tests and a regtest smoke test against a real Bitcoin Core node in CI.
+
+## Why
+
+Commercial blockchain analytics focuses on attribution: who owns an address and where funds go. Hygiene questions get less attention, and the answers that exist are scattered across one-off academic scans that are hard to rerun:
+
+- How many signatures reuse a nonce, and is it still happening?
+- Which signing practices are still in use, and how fast do they change?
+- How much value sits behind public keys that a cryptographically relevant quantum computer could attack, and how much of it is exposed because of address reuse rather than by design?
+
+The Observatory answers these questions with open code, a public rule catalog, and reports that state their own limits.
+
+## Quick start
+
+Requirements: Python 3.10 or later and a fully synced, unpruned Bitcoin Core node, version 25.0 or later. `txindex` is not required.
+
+```bash
+pip install .
+
+# Scan (credentials come from ~/.bitcoin/.cookie by default; see --rpc-cookie).
+bho scan --db census.sqlite --workers 4
+
+# Report in Markdown, JSON, or CSV series.
+bho report --db census.sqlite --output report.md
+bho report --db census.sqlite --format json --output report.json
+bho report --db census.sqlite --format csv --period month --output monthly.csv
+
+# Publishable bundle with manifest and checksums.
+bho export --db census.sqlite --node-info --out results/main-0-930000-2027-01-15
+```
+
+The scan starts at genesis, stops six blocks below the tip, and resumes where it stopped. For a mainnet run follow the [runbook](docs/mainnet-runbook.md): node configuration, the regtest smoke test, a one year pilot, and disk and time estimates.
+
+| Command | Purpose |
+| --- | --- |
+| `bho scan` | Fetch and decode blocks in parallel and store the census facts |
+| `bho status` | Show coverage, gaps, index state, and database size |
+| `bho report` | Evaluate rules and statistics; Markdown, JSON, or CSV |
+| `bho export` | Write a redacted, checksummed results bundle for publication |
+| `bho rules` | List the rule catalog |
+
+## What it measures
+
+| Rule | Severity | What it detects |
+| --- | --- | --- |
+| KH-NR-001 | critical | Same nonce under one public key with different `s` values |
+| KH-NR-002 | high | Same nonce under two or more different public keys |
+| KH-NR-003 | high | Repeated nonce where a signing key cannot be attributed |
+| KH-NR-004 | critical | Nonce equal to `x(kG)` for a publicly known `k`: one signature reveals the key |
+| KH-SIG-001 | low | High-S ECDSA signatures |
+| KH-SIG-002 | info | Non-strict DER encodings (pre-BIP66) |
+| KH-SIG-003 | medium | `SIGHASH_NONE` signatures |
+| KH-SIG-004 | high | Legacy `SIGHASH_SINGLE` without a matching output |
+| KH-SIG-005 | info | Identical signatures in more than one input |
+| KH-SIG-006 | low | Non-standard ECDSA sighash bytes |
+| KH-KEY-001 | info | Uncompressed public keys |
+| KH-KEY-002 | low | Public keys reused across transactions |
+| KH-KEY-003 | high | Public keys with a trivially small private key |
+| KH-KEY-004 | info | Outputs locked to invalid public keys (burned, excluded from exposure) |
+| KH-QX-001 | medium | Unspent value locked to an exposed public key |
+
+Definitions, conditions, and known false positives are in [docs/rules.md](docs/rules.md).
+
+## Reports and statistics
+
+Every report opens with key figures and puts each finding in proportion:
+
+| Section | Content |
+| --- | --- |
+| Key figures | Blocks, transactions, inputs, and signatures examined; coverage; Schnorr share; nonce findings; exposed value and its share of issued supply; burned value |
+| Extraction coverage | Per spent output class, the share of inputs that yielded a signature |
+| Practice rates | Each practice as count, denominator, percentage, and rate per million |
+| Distributions | Signatures by input type and by sighash type |
+| Quantum exposure | By mechanism, class, value range, and creation year; distinct exposed keys; hash protected value |
+| Series | All measures per UTC year and month, including signatures by input type |
+
+Reports redact the inputs behind nonce findings by default. `--evidence full` adds input locators (and `--resolve-txids` turns them into `txid:vin`) for private coordinated disclosure. The JSON layout is in [docs/report-schema.md](docs/report-schema.md), and [docs/sample-report.md](docs/sample-report.md) shows a report built from the synthetic chain in the test suite.
+
+## Results
+
+Census runs are published in [results/](results/) as bundles written by `bho export`: Markdown and JSON reports, yearly and monthly CSV series, a manifest with tool, schema, and Bitcoin Core versions and the last covered block hash, and `SHA256SUMS`. The [methodology](docs/methodology.md) explains how every figure is produced.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    node[(Bitcoin Core<br/>getblock verbosity 3)] --> scanner
+    subgraph bho
+        scanner[scanner<br/>parallel workers, ordered writes] --> extract[extract<br/>script, signature, and key parsing]
+        extract --> store[(SQLite<br/>signatures, unspent outputs,<br/>revealed keys and scripts)]
+        store --> rules[rules<br/>documented queries]
+        store --> stats[stats<br/>rates, distributions, series]
+        rules --> report[report<br/>Markdown, JSON, CSV, bundles]
+        stats --> report
+    end
+```
+
+| Module | Responsibility |
+| --- | --- |
+| `script.py` | Script decoding and output template classification |
+| `sig.py` | DER (strict and lax) and BIP340 parsing |
+| `curve.py` | Public secp256k1 arithmetic: key validity and the table of publicly known values |
+| `extract.py` | Signatures, tracked outputs, spends, revealed keys and scripts, and coverage per input |
+| `store.py` | Compact SQLite schema, atomic per-block writes, deferred covering indexes |
+| `scanner.py` | Node checks, contiguity, reorg guard, and the parallel scan loop |
+| `rules.py` | Rule catalog, evaluation, and the quantum exposure census |
+| `stats.py` | Coverage, rates, distributions, and series |
+| `report.py` | Report assembly, rendering, and result bundles |
+| `rpc.py` | JSON-RPC client with retries and backoff |
+
+## Limitations
+
+- Signing keys in multisig and script path spends are not attributed, because that needs message digests; repeated nonces there are reported under KH-NR-003.
+- Keys revealed only inside scripts are not linked to key hash outputs of the same key, so the exposure figure is a lower bound.
+- Exposure covers outputs created inside the scanned range; partial scans say so in their caveats.
+- Throughput and database size are estimates until measured on mainnet (one to three days and roughly 400 to 600 GB for a full history; see the runbook).
+
+## Roadmap
+
+- UTXO snapshot ingestion (`dumptxoutset`) for an exposure census without a full history scan.
+- A follow mode with manual pruning, so that the node does not need to keep the full chain.
+- A raw block file reader for faster scans.
+- Key attribution for script path and multisig spends where possible without computing digests.
+- Periodic reference results with pinned tool and node versions.
+
+## Ethics and security
+
+The tool computes no private keys and no message digests, moves no funds, and publishes redacted evidence by default. Read [ETHICS.md](ETHICS.md) before publishing results, and report vulnerabilities or weaknesses found with the tool privately as described in [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). New rules start with a [rule proposal](https://github.com/engineering87/bitcoin-hygiene-observatory/issues/new/choose).
+
+## Citing
+
+If you use the Observatory or its results in research, cite it using [CITATION.cff](CITATION.cff) and state the tool version and the covered height range.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

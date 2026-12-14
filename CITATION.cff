@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Bitcoin Hygiene Observatory: an open census of Bitcoin key and signature hygiene"
+type: software
+abstract: >-
+  Open, explainable census of key and signature hygiene on the Bitcoin
+  blockchain: nonce reuse and publicly known nonces, signature and key
+  practices, invalid and trivially weak keys, and the unspent value exposed
+  to a future cryptographically relevant quantum computer.
+authors:
+  - family-names: "Del Re"
+    given-names: "Francesco"
+version: 0.1.0
+license: Apache-2.0
+repository-code: "https://github.com/engineering87/bitcoin-hygiene-observatory"
+keywords:
+  - bitcoin
+  - ecdsa
+  - schnorr
+  - nonce reuse
+  - secp256k1
+  - post-quantum
+  - quantum exposure

@@ -1,0 +1,40 @@
+name: Rule proposal
+description: Propose a new hygiene rule for the catalog
+labels: [rule]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Rules detect weaknesses from public data. Proposals that need private key recovery, message digest computation, or fund movement are out of scope (see ETHICS.md).
+  - type: textarea
+    id: weakness
+    attributes:
+      label: Weakness
+      description: What is wrong, and what can an attacker or a user lose because of it?
+    validations:
+      required: true
+  - type: textarea
+    id: detection
+    attributes:
+      label: Detection from public data
+      description: Which on-chain fields reveal it, and what is the exact condition?
+    validations:
+      required: true
+  - type: textarea
+    id: false-positives
+    attributes:
+      label: Known false positives and blind spots
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: BIPs, papers, advisories, or incident reports.
+  - type: checkboxes
+    id: ethics
+    attributes:
+      label: Scope
+      options:
+        - label: The rule does not compute private keys, message digests, or target lists of individual keys.
+          required: true

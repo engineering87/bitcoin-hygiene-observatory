@@ -1,0 +1,121 @@
+# Rule catalog
+
+Rule identifiers are stable. A rule whose meaning changes gets a new identifier, and the old one is deprecated.
+
+All rules run over the SQLite database built by `bho scan`. The relevant tables are:
+
+- `signatures`: one row per extracted signature, with digests of the nonce commitment, of the normalized `s` (`min(s, n - s)`), and of the signing public key when it can be attributed without computing message digests, plus the sighash byte, encoding flags, the input type, and a `height:tx_index:vin` locator.
+- `outputs`: unspent tracked outputs (P2PK, bare multisig, P2TR, P2PKH, P2WPKH, P2SH, P2WSH) with value, creation height, and key quality flags (invalid key, trivial key). Spent outputs are deleted.
+- `input_coverage`: per block and spent output class, the number of inputs and how many yielded at least one signature.
+- `revealed_key_hashes`: key hashes whose public key became visible through a P2PKH, P2WPKH, or P2SH-P2WPKH spend.
+- `revealed_script_hashes`: P2SH and P2WSH script hashes whose revealed script contains public keys.
+
+Digests are BLAKE2b with 12 bytes for nonces and keys and 8 bytes for `s`. Comparing digests instead of raw values changes no result in practice: at mainnet scale the chance of any accidental collision is far below one in a billion.
+
+## Nonce rules
+
+ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` value is the x coordinate of `kG`. Both are digested into one `nonce` column, so groups can span both schemes. Normalizing `s` prevents a malleated copy of one signature (`s` and `n - s`) from counting as two signatures.
+
+### KH-NR-001: Nonce reuse under one public key (critical)
+
+**Condition:** for some `(nonce, pubkey)` pair with a known key, at least two distinct normalized `s` values exist.
+
+**Impact:** two signatures with the same nonce, the same key, and different digests expose the private key. Funds locked to that key must be considered compromised.
+
+**False positives:** none known for attributed keys. Identical signatures (same `s`) do not count here; they surface under KH-SIG-005.
+
+### KH-NR-002: Nonce shared across different public keys (high)
+
+**Condition:** a nonce group contains signatures by two or more distinct known keys.
+
+**Impact:** indicates a broken, shared, or predictable random number source. Depending on the signer, the keys involved may be recoverable with additional information.
+
+### KH-NR-003: Repeated nonce with an unattributed key (high)
+
+**Condition:** a nonce group has at least two distinct normalized `s` values, contains at least one signature without an attributed key (multisig or script path), and is not already reported by KH-NR-001 or KH-NR-002.
+
+**False positives:** in Taproot script paths, stack items of 64 or 65 bytes are treated as signatures only when the tapscript contains signature checking opcodes, and at most as many items as there are such opcodes. Data pushes that happen to have that shape can still enter the index.
+
+### KH-NR-004: Signature with a publicly known nonce (critical)
+
+**Condition:** the nonce commitment equals `x(kG)` for `k` from 1 to 1024, or for `k = 1/2 mod n`, whose x coordinate `00000000000000000000003b78ce563f89a0ed9414f5aa28ad0d96d6795f9c63` is used on chain to produce shorter signatures. The table is built from public arithmetic on the generator point (`curve.py`).
+
+**Impact:** a nonce that everyone knows reveals the signing key from one signature. No second signature is needed.
+
+**Reporting:** grouped by the known scalar, with signature counts and distinct keys. Groups of KH-NR-001 to 003 also carry a `known_nonce` label when their nonce is in the table.
+
+## Signature rules
+
+### KH-SIG-001: High-S ECDSA signature (low)
+
+**Condition:** ECDSA `s > n/2`. Non-standard under the LOW_S policy described in BIP146. Mostly historical.
+
+### KH-SIG-002: Non-strict DER encoding (info)
+
+**Condition:** the ECDSA signature fails the BIP66 strict DER check but parses with the lax parser. Such signatures can only appear before BIP66 activation.
+
+### KH-SIG-003: SIGHASH_NONE signature (medium)
+
+**Condition:** base sighash type `NONE` (ECDSA `sighash & 0x1f == 2`, BIP341 `sighash & 0x03 == 2`).
+
+**Impact:** the signature commits to no outputs, so anyone who sees the unconfirmed transaction can redirect that input.
+
+### KH-SIG-004: SIGHASH_SINGLE without a matching output (high)
+
+**Condition:** a legacy (non-witness) ECDSA input signs with base type `SINGLE` at an input index greater than or equal to the number of outputs.
+
+**Impact:** legacy signature hashing returns the constant 1 in this case, so the signature is valid for that key on any other legacy input. Segregated witness inputs (BIP143) and Taproot inputs are excluded because they do not share this behavior.
+
+### KH-SIG-005: Duplicate signature (info)
+
+**Condition:** the same `(nonce, normalized s)` pair appears in two or more inputs. Expected with the constant digest of KH-SIG-004 or with constant data in script paths. Does not by itself expose a key.
+
+### KH-SIG-006: Non-standard ECDSA sighash type (low)
+
+**Condition:** the ECDSA sighash byte is not one of `0x01`, `0x02`, `0x03`, `0x81`, `0x82`, `0x83`. Consensus accepts other values; relay policy does not.
+
+## Key rules
+
+### KH-KEY-001: Uncompressed public key (info)
+
+**Condition:** an attributed signing key is 65 bytes long.
+
+### KH-KEY-002: Public key reused across transactions (low)
+
+**Condition:** an attributed key signs inputs in two or more distinct transactions (distinct `height:tx_index`). Signing several inputs of one transaction does not count.
+
+### KH-KEY-003: Public key with a trivially small private key (high)
+
+**Condition:** a signing key, or the key of an unspent P2PK, bare multisig, or Taproot output, has the x coordinate of `kG` for `k` from 1 to 1024 or `k = 1/2`.
+
+**Impact:** the private key is public knowledge; anything sent there can be taken by anyone. Findings count keys and unspent outputs.
+
+### KH-KEY-004: Output locked to an invalid public key (info)
+
+**Condition:** a P2PK or Taproot output commits to a value that is not a valid secp256k1 point, or a bare multisig output has fewer valid keys than signatures required.
+
+**Impact:** the output can never be spent. Its value is burned and is excluded from the quantum exposure census.
+
+## Exposure rules
+
+### KH-QX-001: Unspent value locked to an exposed public key (medium)
+
+**Condition:** an output created in the scanned range is still unspent at the last scanned height and either:
+
+- is P2PK, bare multisig, or P2TR, where the key is part of the output itself,
+- is P2PKH or P2WPKH and its key hash appears in `revealed_key_hashes`, at any height, or
+- is P2SH or P2WSH and its script hash appears in `revealed_script_hashes`, at any height.
+
+Outputs locked to invalid keys (KH-KEY-004) are excluded, because they are burned.
+
+**Impact:** a cryptographically relevant quantum computer could derive the private key from a visible public key. This rule sizes the population at risk under that assumption. It makes no claim about when such a computer will exist.
+
+**Breakdown in reports:**
+
+- by mechanism: exposed by design (P2PK, bare multisig, Taproot) or exposed because a key or script was revealed by an earlier or later spend;
+- by output class, by value range, and by the year the output was created;
+- distinct exposed keys or scripts;
+- hash protected value (tracked, unspent, not exposed) for comparison;
+- share of tracked unspent value and share of issued supply. Issued supply is the exact block subsidy schedule through the last scanned height, an upper bound on spendable supply.
+
+**Blind spots:** outputs created before the first scanned height, and key hash outputs whose key was revealed only inside a script. The figure is a lower bound.
