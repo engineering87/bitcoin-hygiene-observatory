@@ -12,7 +12,12 @@ permissions: read-all
 jobs:
   analysis:
     runs-on: ubuntu-latest
+    # Scorecard publishes results (and the README badge) only for public
+    # repositories; on a private repository the job is skipped.
+    if: ${{ !github.event.repository.private }}
     permissions:
+      contents: read
+      actions: read
       security-events: write
       id-token: write
     steps:
