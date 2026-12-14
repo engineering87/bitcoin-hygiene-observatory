@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/engineering87/bitcoin-hygiene-observatory/main/assets/logo.svg" alt="Bitcoin Hygiene Observatory logo" width="140">
+  <img src="assets/logo.svg" alt="Bitcoin Hygiene Observatory logo" width="140">
 </p>
 
 <h1 align="center">Bitcoin Hygiene Observatory</h1>
