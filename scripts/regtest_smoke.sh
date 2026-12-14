@@ -8,7 +8,7 @@
 # Requirements: bitcoind and bitcoin-cli (version 25.0 or later) on PATH,
 # and bho installed (pip install .).
 #
-# Usage: scripts/regtest_smoke.sh
+# Usage: bash scripts/regtest_smoke.sh
 
 set -euo pipefail
 
@@ -68,6 +68,8 @@ PORT=18443
 echo "running bho scan"
 bho scan --db "$DB" --rpc-url "http://127.0.0.1:$PORT" --rpc-cookie "$COOKIE" \
   --min-confirmations 1 --workers 2 --progress-every 50
+echo "running bho verify"
+bho verify --db "$DB" --rpc-url "http://127.0.0.1:$PORT" --rpc-cookie "$COOKIE"
 echo "running bho report"
 bho report --db "$DB" --format json --output "$REPORT"
 bho report --db "$DB" --format markdown --output "$WORK/report.md"

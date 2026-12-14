@@ -11,6 +11,8 @@ import hashlib
 from decimal import Decimal
 from typing import Any
 
+from bho.rpc import RpcError
+
 P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 G = (
@@ -170,6 +172,7 @@ class FakeNode:
         self.chain = chain
         self.pruned = False
         self.ibd = False
+        self.coinstatsindex = False
         self.blocks = []
         for height, txs in enumerate(blocks):
             time = times[height] if times else 1_231_006_505 + height * 600
@@ -189,6 +192,14 @@ class FakeNode:
             }
         if method == "getblockhash":
             return self.blocks[params[0]]["hash"]
+        if method == "getchaintxstats":
+            height = next(b["height"] for b in self.blocks if b["hash"] == params[1])
+            return {"txcount": sum(len(b["tx"]) for b in self.blocks[: height + 1])}
+        if method == "gettxoutsetinfo":
+            if len(params) > 1 and not self.coinstatsindex:
+                raise RpcError("Querying specific block heights requires coinstatsindex")
+            height = params[1] if len(params) > 1 else len(self.blocks) - 1
+            return self.utxo_stats(height)
         if method == "getblock":
             for block in self.blocks:
                 if block["hash"] == params[0]:
@@ -196,3 +207,16 @@ class FakeNode:
                         return {**block, "tx": [t["txid"] for t in block["tx"]]}
                     return block
         raise AssertionError(f"unexpected call {method}{params}")
+
+    def utxo_stats(self, height: int) -> dict[str, Any]:
+        """Naive UTXO set at ``height``, like gettxoutsetinfo with hash_type none."""
+        utxo: dict[tuple[str, int], Decimal] = {}
+        for block in self.blocks[: height + 1]:
+            for t in block["tx"]:
+                for v in t.get("vin", []):
+                    if "coinbase" not in v:
+                        utxo.pop((v["txid"], v["vout"]), None)
+                for o in t.get("vout", []):
+                    if o["scriptPubKey"]["hex"][:2] != "6a":
+                        utxo[(t["txid"], o["n"])] = Decimal(o["value"])
+        return {"height": height, "txouts": len(utxo), "total_amount": sum(utxo.values())}

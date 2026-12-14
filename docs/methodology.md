@@ -41,7 +41,7 @@ An unspent output counts as exposed when its public key is visible on chain: by 
 
 ## Reproducibility
 
-A published result is a bundle written by `bho export`. Its `manifest.json` records the tool version, database and report schema versions, chain, height range, hash of the last covered block, Bitcoin Core version, and a SHA-256 checksum for every file. Anyone with a synced node can rerun the same tool version over the same range and compare the figures.
+A published result is a bundle written by `bho export`. Before export, `bho verify` checks the census against totals the node computes itself (see [validation.md](validation.md)). The bundle's `manifest.json` records the verification result, the tool version, database and report schema versions, chain, height range, hash of the last covered block, Bitcoin Core version, and a SHA-256 checksum for every file. Anyone with a synced node can rerun the same tool version over the same range and compare the figures.
 
 ## Ethics
 

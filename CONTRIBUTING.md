@@ -14,10 +14,14 @@ Thank you for helping build a shared reference for Bitcoin key hygiene.
 python -m venv .venv
 . .venv/bin/activate
 pip install -e ".[dev]"
-pytest
+pre-commit install
+pytest --cov
 ruff check .
 ruff format --check .
+mypy
 ```
+
+The test suite includes property-based fuzzing of the parsers (Hypothesis) and a 90% coverage gate. `scripts/capture_fixtures.py` stores real mainnet blocks from your node under `tests/fixtures/mainnet/`; the fixture tests run whenever such files exist.
 
 ## Adding a rule
 

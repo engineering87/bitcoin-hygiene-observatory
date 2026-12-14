@@ -196,6 +196,17 @@ VALUE_BUCKETS: tuple[tuple[str, int, int | None], ...] = (
     ("100 BTC and above", 10_000_000_000, None),
 )
 
+# Years an exposed output has stayed unspent, measured to the last scanned
+# block. Long dormant exposed value is the population that cannot migrate to
+# quantum resistant outputs if its keys are lost.
+SECONDS_PER_YEAR = 31_557_600
+AGE_BUCKETS: tuple[tuple[str, int, int | None], ...] = (
+    ("less than 1 year", 0, 1),
+    ("1 to 5 years", 1, 5),
+    ("5 to 10 years", 5, 10),
+    ("10 years or more", 10, None),
+)
+
 HALVING_INTERVAL = 210_000
 INITIAL_SUBSIDY = 50 * 100_000_000
 
@@ -348,6 +359,17 @@ def _exposure(conn: sqlite3.Connection) -> dict[str, Any]:
     distinct_keys = conn.execute(
         f"SELECT COUNT(DISTINCT o.key) FROM outputs o WHERE {EXPOSED_SQL} AND o.key IS NOT NULL"
     ).fetchone()[0]
+    last_time = conn.execute("SELECT MAX(time) FROM scanned_blocks").fetchone()[0] or 0
+    by_age = []
+    for label, low_years, high_years in AGE_BUCKETS:
+        cond = f"({last_time} - b.time) >= {low_years * SECONDS_PER_YEAR}"
+        if high_years is not None:
+            cond += f" AND ({last_time} - b.time) < {high_years * SECONDS_PER_YEAR}"
+        n, v = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(o.value_sats), 0) FROM outputs o "
+            f"JOIN scanned_blocks b ON b.height = o.height WHERE {EXPOSED_SQL} AND {cond}"
+        ).fetchone()
+        by_age.append({"unspent_for": label, "outputs": n, "value_sats": int(v)})
     top = conn.execute("SELECT MAX(height) FROM scanned_blocks").fetchone()[0]
     supply = issued_supply_sats(top) if top is not None else 0
 
@@ -366,6 +388,7 @@ def _exposure(conn: sqlite3.Connection) -> dict[str, Any]:
         },
         "exposed_by_value": buckets,
         "exposed_by_creation_year": by_year,
+        "exposed_by_dormancy": by_age,
         "distinct_exposed_keys_or_scripts": distinct_keys,
         "tracked_unspent_by_class": tracked,
         "tracked_unspent_total": tracked_total,

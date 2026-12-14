@@ -1,0 +1,33 @@
+# Node and census in containers.
+#   docker compose up -d bitcoind          # start the node and wait for the sync
+#   docker compose run --rm bho status --db /db/census.sqlite
+#   docker compose run --rm bho scan --db /db/census.sqlite --workers 4
+#   docker compose run --rm bho report --db /db/census.sqlite --output /db/report.md
+# The cookie is shared read-only from the node volume. Paths in the volumes
+# can point to large disks, for example /data and /db on the Azure VM.
+
+services:
+  bitcoind:
+    build:
+      context: .
+      dockerfile: docker/bitcoind.Dockerfile
+    volumes:
+      - ${BITCOIN_DATA:-./node-data}:/data
+      - ./docker/bitcoin.conf:/data/bitcoin.conf:ro
+    restart: unless-stopped
+    stop_grace_period: 2m
+
+  bho:
+    build: .
+    depends_on:
+      - bitcoind
+    environment:
+      SQLITE_TMPDIR: /db
+      BHO_RPC_URL: http://bitcoind:8332
+      BHO_RPC_COOKIE: /node/.cookie
+    volumes:
+      - ${BHO_DATA:-./bho-data}:/db
+      - ${BITCOIN_DATA:-./node-data}:/node:ro
+    entrypoint: ["bho"]
+    command: ["--help"]
+    profiles: ["tools"]

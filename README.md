@@ -16,6 +16,10 @@
   <img src="https://img.shields.io/badge/Bitcoin%20Core-25.0%2B-f7931a.svg" alt="Bitcoin Core 25.0+">
   <img src="https://img.shields.io/badge/runtime%20dependencies-none-brightgreen.svg" alt="No runtime dependencies">
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/engineering87/bitcoin-hygiene-observatory"><img src="https://api.scorecard.dev/projects/github.com/engineering87/bitcoin-hygiene-observatory/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/actions/workflows/codeql.yml"><img src="https://github.com/engineering87/bitcoin-hygiene-observatory/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <img src="https://img.shields.io/badge/types-mypy%20strict-blue.svg" alt="mypy strict">
+  <a href="results/LICENSE.md"><img src="https://img.shields.io/badge/results-CC%20BY%204.0-lightgrey.svg" alt="Results: CC BY 4.0"></a>
   <a href="ETHICS.md"><img src="https://img.shields.io/badge/key%20recovery-none%20by%20design-success.svg" alt="No key recovery by design"></a>
 </p>
 
@@ -23,6 +27,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-it-measures">What it measures</a> ·
   <a href="docs/methodology.md">Methodology</a> ·
+  <a href="docs/validation.md">Validation</a> ·
   <a href="docs/mainnet-runbook.md">Mainnet runbook</a> ·
   <a href="results/">Results</a> ·
   <a href="ETHICS.md">Ethics</a>
@@ -41,8 +46,9 @@ The project measures the health of the ecosystem without attacking it: the code 
 - **Quantum exposure census.** Unspent value behind public keys that are already visible on chain, split by mechanism, output class, value range, and creation year, as a share of tracked value and of issued supply.
 - **Statistics, not anecdotes.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
 - **Built for a full history.** Parallel scanning, compact storage (about 130 bytes per signature with indexes), resumable runs, retries, and reorg protection.
-- **Reproducible publication.** `bho export` writes redacted result bundles with a provenance manifest and checksums.
-- **Zero runtime dependencies.** Python standard library only; 59 tests and a regtest smoke test against a real Bitcoin Core node in CI.
+- **Verifiable numbers.** `bho verify` cross-checks the census against figures the node computes itself (`getchaintxstats`, `gettxoutsetinfo`), and every published bundle records the result.
+- **Reproducible publication.** `bho export` writes redacted, checksummed result bundles; `bho site` turns them into a static dashboard; `bho diff` compares two runs.
+- **Engineered for trust.** Zero runtime dependencies, mypy strict, property-based fuzzing of every parser, 90% coverage gate, a weekly regtest smoke test against Bitcoin Core, CodeQL, OpenSSF Scorecard, and signed build provenance for releases and container images.
 
 ## Why
 
@@ -69,7 +75,8 @@ bho report --db census.sqlite --output report.md
 bho report --db census.sqlite --format json --output report.json
 bho report --db census.sqlite --format csv --period month --output monthly.csv
 
-# Publishable bundle with manifest and checksums.
+# Cross-check against the node, then write a publishable bundle.
+bho verify --db census.sqlite
 bho export --db census.sqlite --node-info --out results/main-0-930000-2027-01-15
 ```
 
@@ -80,8 +87,21 @@ The scan starts at genesis, stops six blocks below the tip, and resumes where it
 | `bho scan` | Fetch and decode blocks in parallel and store the census facts |
 | `bho status` | Show coverage, gaps, index state, and database size |
 | `bho report` | Evaluate rules and statistics; Markdown, JSON, or CSV |
+| `bho verify` | Cross-check the census against the node's own totals |
 | `bho export` | Write a redacted, checksummed results bundle for publication |
+| `bho site` | Build the static results dashboard from bundles |
+| `bho diff` | Compare two JSON reports |
 | `bho rules` | List the rule catalog |
+
+### With Docker
+
+```bash
+export BITCOIN_DATA=/data/bitcoin BHO_DATA=/db
+docker compose up -d bitcoind
+docker compose run --rm bho scan --db /db/census.sqlite --workers 4
+```
+
+The node image is built from the official Bitcoin Core release tarball, checked against its `SHA256SUMS`. Tagged releases also publish `ghcr.io/engineering87/bitcoin-hygiene-observatory` with a signed provenance attestation.
 
 ## What it measures
 
@@ -122,7 +142,9 @@ Reports redact the inputs behind nonce findings by default. `--evidence full` ad
 
 ## Results
 
-Census runs are published in [results/](results/) as bundles written by `bho export`: Markdown and JSON reports, yearly and monthly CSV series, a manifest with tool, schema, and Bitcoin Core versions and the last covered block hash, and `SHA256SUMS`. The [methodology](docs/methodology.md) explains how every figure is produced.
+Census runs are published in [results/](results/) as bundles written by `bho export`: Markdown and JSON reports, yearly and monthly CSV series, a manifest with tool, schema, and Bitcoin Core versions, the last covered block hash and the `bho verify` results, and `SHA256SUMS`. The Pages workflow publishes them as a static dashboard. The [methodology](docs/methodology.md) explains how every figure is produced, and [validation](docs/validation.md) how the figures are checked, including a comparison with independent published estimates.
+
+Results are licensed under [CC BY 4.0](results/LICENSE.md).
 
 ## Architecture
 
@@ -150,6 +172,9 @@ flowchart LR
 | `rules.py` | Rule catalog, evaluation, and the quantum exposure census |
 | `stats.py` | Coverage, rates, distributions, and series |
 | `report.py` | Report assembly, rendering, and result bundles |
+| `verify.py` | Cross-checks against the node |
+| `diff.py` | Comparison of two reports |
+| `site.py` | Static results dashboard with inline SVG charts |
 | `rpc.py` | JSON-RPC client with retries and backoff |
 
 ## Limitations
@@ -161,6 +186,7 @@ flowchart LR
 
 ## Roadmap
 
+- Captured mainnet fixtures for historical transactions in the test suite (the capture script is ready).
 - UTXO snapshot ingestion (`dumptxoutset`) for an exposure census without a full history scan.
 - A follow mode with manual pruning, so that the node does not need to keep the full chain.
 - A raw block file reader for faster scans.
@@ -173,7 +199,7 @@ The tool computes no private keys and no message digests, moves no funds, and pu
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). New rules start with a [rule proposal](https://github.com/engineering87/bitcoin-hygiene-observatory/issues/new/choose).
+Contributions are welcome. Development uses ruff, mypy strict, pytest with Hypothesis and a coverage gate, and pre-commit hooks. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). New rules start with a [rule proposal](https://github.com/engineering87/bitcoin-hygiene-observatory/issues/new/choose).
 
 ## Citing
 
@@ -181,4 +207,4 @@ If you use the Observatory or its results in research, cite it using [CITATION.c
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Code: Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Published results: CC BY 4.0, see [results/LICENSE.md](results/LICENSE.md).

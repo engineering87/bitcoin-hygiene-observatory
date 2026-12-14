@@ -304,6 +304,18 @@ def _quantum_section(qx: dict[str, Any]) -> list[str]:
         lines.append(f"| {b['bucket']} | {b['outputs']:,} | {_btc(b['value_sats'])} |")
     lines += [
         "",
+        "### By time unspent (dormancy)",
+        "",
+        "Time between the block that created the output and the last scanned block. Long "
+        "dormant exposed value may belong to lost keys that can never migrate.",
+        "",
+        "| Unspent for | Exposed outputs | Exposed value |",
+        "| --- | ---: | ---: |",
+    ]
+    for b in qx["exposed_by_dormancy"]:
+        lines.append(f"| {b['unspent_for']} | {b['outputs']:,} | {_btc(b['value_sats'])} |")
+    lines += [
+        "",
         "### By year the output was created",
         "",
         "| Year | Exposed outputs | Exposed value |",
@@ -438,7 +450,10 @@ def export_bundle(store: Store, out_dir: str, node: Any = None) -> dict[str, Any
         files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
 
     node_info = None
+    verification = None
     if node is not None:
+        from .verify import run_checks
+
         network = node.call("getnetworkinfo")
         chain = node.call("getblockchaininfo")
         node_info = {
@@ -447,6 +462,7 @@ def export_bundle(store: Store, out_dir: str, node: Any = None) -> dict[str, Any
             "chain": chain.get("chain"),
             "tip_height": chain.get("blocks"),
         }
+        verification = run_checks(store, node)
     manifest = {
         "bundle_format": "1",
         "tool": report["tool"],
@@ -458,6 +474,7 @@ def export_bundle(store: Store, out_dir: str, node: Any = None) -> dict[str, Any
         "evidence_mode": "redacted",
         "caveats": report["caveats"],
         "node": node_info,
+        "verification": verification,
         "files": files,
     }
     (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

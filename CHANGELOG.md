@@ -17,6 +17,13 @@ All notable changes to this project are documented in this file. The format foll
 - `bho export`: redacted results bundles with a provenance manifest and SHA-256 checksums.
 - GitHub workflows for CI on Linux, Windows, and macOS, a regtest smoke test against Bitcoin Core, and tagged releases to PyPI.
 - Methodology document, results folder conventions, logo, and social preview image.
+- `bho verify` cross-checks against `getchaintxstats` and `gettxoutsetinfo`, recorded in export manifests.
+- `bho diff` compares two reports; `bho site` builds a static dashboard with inline SVG charts, published by a Pages workflow.
+- Exposure by dormancy (time unspent).
+- mypy strict, Hypothesis fuzzing of parsers, coverage gate, pre-commit hooks, and a results bundle checker.
+- Mainnet fixture capture script and fixture tests, and a validation document with independent published estimates.
+- Dockerfiles and docker compose for the tool and a checksum-verified Bitcoin Core node; container image with provenance attestation; release provenance; CodeQL and OpenSSF Scorecard workflows.
+- Results licensed under CC BY 4.0.
 - Detailed quantum exposure: mechanism, value ranges, creation year, distinct keys, hash protected value, and share of issued supply.
 - Script classification and ECDSA (strict and lax DER) and BIP340 signature parsing.
 - Signature extraction for P2PK, P2PKH, P2WPKH, P2SH, P2SH-P2WPKH, P2WSH, bare multisig, and Taproot key and script paths.

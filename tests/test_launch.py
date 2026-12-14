@@ -4,6 +4,7 @@ import json
 import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 from chainkit import (
@@ -295,12 +296,151 @@ def test_export_records_node_info(tmp_path):
     db = tmp_path / "c.sqlite"
     _scan(db, node_for_chain(), 1)
 
+    real = node_for_chain()
+
     class Node:
         def call(self, method, *params):
             if method == "getnetworkinfo":
                 return {"version": 310100, "subversion": "/Satoshi:31.1.0/"}
-            return {"chain": "regtest", "blocks": 3}
+            return real.call(method, *params)
 
     with Store(db) as store:
         manifest = export_bundle(store, str(tmp_path / "b"), Node())
     assert manifest["node"]["subversion"] == "/Satoshi:31.1.0/"
+    assert manifest["verification"]["status"] == "pass"
+
+
+def test_verify_passes_on_consistent_census(tmp_path, capsys):
+    from bho.verify import run_checks
+
+    db = tmp_path / "c.sqlite"
+    node = node_for_chain()
+    _scan(db, node, 1)
+    with Store(db) as store:
+        result = run_checks(store, node)
+    by_name = {c["check"]: c for c in result["checks"]}
+    assert result["status"] == "pass"
+    assert by_name["transaction_count"]["scanned"] == by_name["transaction_count"]["node"] == 10
+    assert by_name["tracked_within_utxo_set"]["status"] == "pass"
+    assert by_name["utxo_snapshot_height"]["detail"].startswith("taken at the node tip")
+
+
+def test_verify_uses_coinstatsindex_and_detects_mismatch(tmp_path):
+    from bho.verify import run_checks
+
+    db = tmp_path / "c.sqlite"
+    node = node_for_chain()
+    with Store(db) as store:
+        run_scan(node, store, plan_scan(node, store, None, 2, 1), progress=lambda _: None)
+    node.coinstatsindex = True
+    with Store(db) as store:
+        result = run_checks(store, node)
+        by_name = {c["check"]: c for c in result["checks"]}
+        assert by_name["tracked_within_utxo_set"]["status"] == "pass"
+        assert "coinstatsindex" in by_name["utxo_snapshot_height"]["detail"]
+        store.conn.execute("UPDATE scanned_blocks SET transactions = transactions + 1")
+        store.conn.commit()
+        assert run_checks(store, node)["status"] == "fail"
+
+
+def test_verify_skips_utxo_comparison_for_partial_scans(tmp_path):
+    from bho.verify import run_checks
+
+    db = tmp_path / "c.sqlite"
+    node = node_for_chain()
+    with Store(db) as store:
+        run_scan(node, store, plan_scan(node, store, 2, None, 1), progress=lambda _: None)
+        result = run_checks(store, node)
+    by_name = {c["check"]: c for c in result["checks"]}
+    assert by_name["transaction_count"]["status"] == "pass"
+    assert by_name["tracked_within_utxo_set"]["status"] == "skip"
+
+
+def test_diff_between_two_scans(tmp_path, capsys):
+    early, late = tmp_path / "early.sqlite", tmp_path / "late.sqlite"
+    node = node_for_chain()
+    with Store(early) as store:
+        run_scan(node, store, plan_scan(node, store, None, 1, 1), progress=lambda _: None)
+    _scan(late, node_for_chain(), 1)
+    for db in (early, late):
+        assert main(["report", "--db", str(db), "--format", "json", "--output", f"{db}.json"]) == 0
+    out = tmp_path / "diff.json"
+    assert (
+        main(["diff", f"{early}.json", f"{late}.json", "--format", "json", "--output", str(out)])
+        == 0
+    )
+    diff = json.loads(out.read_text())
+    by_id = {r["id"]: r for r in diff["rules"]}
+    assert by_id["KH-NR-001"]["before"] == 0 and by_id["KH-NR-001"]["change"] == 1
+    assert diff["exposure"]["value_sats_after"] == 3_540_000_000
+    assert main(["diff", f"{early}.json", f"{late}.json"]) == 0
+    assert "| KH-NR-001 |" in capsys.readouterr().out
+
+
+def test_site_from_bundles(tmp_path):
+    from html.parser import HTMLParser
+
+    db = tmp_path / "c.sqlite"
+    node = node_for_chain()
+    _scan(db, node, 1)
+    results = tmp_path / "results"
+    from bho.report import export_bundle
+
+    with Store(db) as store:
+        export_bundle(store, str(results / "regtest-0-3-2026-12-14"), node)
+    (results / "README.md").write_text("not a bundle")
+    site = tmp_path / "site"
+    assert main(["site", "--results", str(results), "--out", str(site)]) == 0
+    index = (site / "index.html").read_text()
+    page = (site / "regtest-0-3-2026-12-14" / "index.html").read_text()
+    assert "regtest-0-3-2026-12-14/" in index and "badge pass" in index
+    assert page.count("<svg") == 4 and "Quantum exposure" in page
+    assert (site / "regtest-0-3-2026-12-14" / "SHA256SUMS").is_file()
+
+    class Checker(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag not in ("meta", "line", "rect", "polyline", "br", "circle"):
+                self.stack.append(tag)
+
+        def handle_endtag(self, tag):
+            if tag in ("line", "rect", "polyline", "circle"):
+                return
+            assert self.stack and self.stack[-1] == tag, (self.stack[-3:], tag)
+            self.stack.pop()
+
+    for text in (index, page):
+        checker = Checker()
+        checker.feed(text)
+        assert checker.stack == []
+
+
+def test_results_checker(tmp_path):
+    import importlib.util
+
+    from bho.report import export_bundle
+
+    spec = importlib.util.spec_from_file_location(
+        "check_results", Path(__file__).resolve().parents[1] / "scripts" / "check_results.py"
+    )
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+
+    db = tmp_path / "c.sqlite"
+    _scan(db, node_for_chain(), 1)
+    bundle = tmp_path / "results" / "run"
+    with Store(db) as store:
+        export_bundle(store, str(bundle))
+    assert checker.check_bundle(bundle) == []
+    assert checker.main(["x", str(tmp_path / "results")]) == 0
+
+    report = json.loads((bundle / "report.json").read_text())
+    report["rules"][0]["result"]["groups"] = [{"inputs": ["1:1:0"]}]
+    (bundle / "report.json").write_text(json.dumps(report))
+    problems = checker.check_bundle(bundle)
+    assert "report.json: checksum mismatch" in problems
+    assert "report.json contains input locators (full evidence)" in problems
+    assert checker.main(["x", str(tmp_path / "results")]) == 1

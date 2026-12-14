@@ -23,16 +23,20 @@ dbcache=8000
 # Parallel getblock calls from bho workers.
 rpcthreads=8
 rpcworkqueue=64
+# Optional: lets bho verify compare the UTXO set at the exact scanned height.
+coinstatsindex=1
 ```
 
 `txindex` is not required. Wait until the node reports `initialblockdownload: false` in `bitcoin-cli getblockchaininfo`; `bho scan` refuses to start before that and refuses pruned nodes.
 
 ## 3. Install and smoke test
 
+Alternatively, `docker compose` runs both the node and the tool in containers (see `docker-compose.yml`); set `BITCOIN_DATA` and `BHO_DATA` to folders on the large disks.
+
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install .
-scripts/regtest_smoke.sh
+bash scripts/regtest_smoke.sh
 ```
 
 The smoke test starts a throwaway regtest node, spends every wallet address type, scans, reports, and checks the results against what a fresh Bitcoin Core wallet must produce. It must print `SMOKE TEST PASSED` before you continue.
@@ -64,7 +68,15 @@ bho scan --db /data/census.sqlite --workers 4 2>&1 | tee -a scan.log
 - Estimated duration: one to three days with four workers. Early blocks are tiny, so the progress rate falls as the scan reaches recent years.
 - Estimated database size: 130 to 150 bytes per signature including indexes, plus key hash and unspent output tables. With 2.5 to 3.5 billion signatures this is roughly 400 to 600 GB. Verify against the pilot.
 
-## 6. Reports
+## 6. Verify
+
+```bash
+bho verify --db /data/census.sqlite
+```
+
+Compares the census with the node: transaction count (`getchaintxstats`), last block on the best chain, internal input totals, and the UTXO set (`gettxoutsetinfo`). Every check must pass before publishing. With `coinstatsindex=1` the UTXO comparison is exact at the scanned height; otherwise run it right after a scan that reached the tip.
+
+## 7. Reports
 
 ```bash
 bho report --db /data/census.sqlite --format markdown --output census.md
@@ -74,16 +86,18 @@ bho report --db /data/census.sqlite --format csv --output yearly.csv
 
 The first report after a scan builds the indexes, which takes hours on a full chain and needs temporary space in `SQLITE_TMPDIR`. Later reports reuse them. A new scan drops the indexes again, so finish scanning before reporting.
 
-## 7. Publishing
+## 8. Publishing
 
 ```bash
 bho export --db /data/census.sqlite --node-info --rpc-cookie /data/bitcoin/.cookie \
   --out results/main-0-<last height>-<YYYY-MM-DD>
 ```
 
-The bundle holds redacted reports, yearly and monthly CSV series, `manifest.json`, and `SHA256SUMS`. Commit it under `results/` and add a line to the table in `results/README.md`.
+The bundle holds redacted reports, yearly and monthly CSV series, `manifest.json`, and `SHA256SUMS`. Commit it under `results/` and add a line to the table in `results/README.md`. `python scripts/check_results.py results` must pass. The results site is rebuilt and published by the Pages workflow; to preview it locally run `bho site --results results --out site` and open `site/index.html`.
 
-## 8. Evidence for disclosure
+To compare with the previous run: `bho diff results/<old>/report.json results/<new>/report.json`.
+
+## 9. Evidence for disclosure
 
 ```bash
 bho report --db /data/census.sqlite --format json --evidence full \
@@ -92,6 +106,6 @@ bho report --db /data/census.sqlite --format json --evidence full \
 
 This lists the inputs behind each finding as `txid:vin`. Read [ETHICS.md](../ETHICS.md) first: share it only privately with affected vendors, never publicly.
 
-## 9. Keeping it current
+## 10. Keeping it current
 
 Run `bho scan` again on the same database at any time; it continues from the last scanned height. Then rebuild the reports.

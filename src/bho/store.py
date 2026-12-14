@@ -352,7 +352,7 @@ class Store:
             for stmt in _INDEXES:
                 self.conn.execute(f"DROP INDEX IF EXISTS {stmt.split()[5]}")
 
-    def coverage(self) -> dict[str, object]:
+    def coverage(self) -> dict[str, Any]:
         """Describe which heights are present, including any gaps."""
         row = self.conn.execute(
             "SELECT MIN(height), MAX(height), COUNT(*) FROM scanned_blocks"

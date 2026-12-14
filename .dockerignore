@@ -1,0 +1,11 @@
+.git
+.github
+.venv
+**/__pycache__
+**/*.sqlite*
+results
+tests
+docs
+assets
+node-data
+bho-data

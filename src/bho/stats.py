@@ -173,8 +173,8 @@ def compute_statistics(conn: sqlite3.Connection, nonces: NonceClasses) -> dict[s
     ):
         keys = _period_keys(block_time)
         period_of[height] = keys
-        for bucket, key in ((year_blocks, keys[0]), (month_blocks, keys[1])):
-            entry = bucket.setdefault(key, [0, 0, 0])
+        for counts, key in ((year_blocks, keys[0]), (month_blocks, keys[1])):
+            entry = counts.setdefault(key, [0, 0, 0])
             entry[0] += 1
             entry[1] += n_tx
             entry[2] += n_inputs
@@ -191,13 +191,13 @@ def compute_statistics(conn: sqlite3.Connection, nonces: NonceClasses) -> dict[s
     ):
         values = [int(v or 0) for v in raw]
         year, month = period_of[height]
-        for bucket in (
+        for sums in (
             totals,
             per_year.setdefault(year, [0] * _WIDTH),
             per_month.setdefault(month, [0] * _WIDTH),
         ):
             for i, v in enumerate(values):
-                bucket[i] += v
+                sums[i] += v
     overall = _signature_block(totals)
 
     exposed_year: dict[str, tuple[int, int]] = {}
@@ -207,14 +207,14 @@ def compute_statistics(conn: sqlite3.Connection, nonces: NonceClasses) -> dict[s
         "GROUP BY o.height"
     ):
         year, month = period_of.get(height, ("unknown", "unknown"))
-        for bucket, key in ((exposed_year, year), (exposed_month, month)):
-            a, b = bucket.get(key, (0, 0))
-            bucket[key] = (a + n, b + int(v or 0))
+        for exposed, key in ((exposed_year, year), (exposed_month, month)):
+            a, b = exposed.get(key, (0, 0))
+            exposed[key] = (a + int(n), b + int(v or 0))
 
     coverage_rows = conn.execute(
         "SELECT cls, SUM(inputs), SUM(signed) FROM input_coverage GROUP BY cls ORDER BY cls"
     ).fetchall()
-    coverage = {
+    coverage: dict[str, dict[str, Any]] = {
         cls: {
             "inputs": int(n),
             "with_signature": int(signed),

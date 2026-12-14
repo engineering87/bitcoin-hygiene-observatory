@@ -322,3 +322,15 @@ def test_monthly_series_and_csv(tmp_path):
     assert months == ["2016-01", "2016-06", "2020-01", "2024-01"]
     lines = render_csv(report, "month").splitlines()
     assert [line.split(",")[0] for line in lines[1:]] == months
+
+
+def test_exposure_by_dormancy(tmp_path):
+    qx = rule(scan_all(tmp_path / "c.sqlite"), "KH-QX-001")["result"]
+    ages = {b["unspent_for"]: b for b in qx["exposed_by_dormancy"]}
+    # Last block is 2024-01-01: the 2016 P2PK output is 8 years old, the 2020
+    # output 4 years, and the two 2024 outputs less than a year.
+    assert ages["5 to 10 years"]["value_sats"] == 2_500_000_000
+    assert ages["1 to 5 years"]["value_sats"] == 900_000_000
+    assert ages["less than 1 year"]["outputs"] == 2
+    assert ages["10 years or more"]["outputs"] == 0
+    assert sum(b["value_sats"] for b in ages.values()) == 3_540_000_000

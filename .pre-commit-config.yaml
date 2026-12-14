@@ -1,0 +1,26 @@
+# Uses the tools installed with: pip install -e ".[dev]" && pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: ruff format
+        entry: ruff format
+        language: system
+        types: [python]
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check --fix
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy strict
+        entry: mypy
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: no-full-evidence
+        name: no full evidence in results
+        entry: python scripts/check_results.py
+        language: system
+        pass_filenames: false
+        files: ^results/

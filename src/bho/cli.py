@@ -9,12 +9,15 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .diff import compare, render_diff
 from .extract import MissingPrevoutError
 from .report import build_report, export_bundle, render_csv, render_markdown, resolve_locators
 from .rpc import RpcClient, RpcError, credentials_from_env, read_cookie
 from .rules import CATALOG
 from .scanner import ScanError, plan_scan, run_scan
+from .site import build_site
 from .store import Store
+from .verify import run_checks
 
 DEFAULT_COOKIE = "~/.bitcoin/.cookie"
 
@@ -24,12 +27,16 @@ def _default_workers() -> int:
 
 
 def _add_rpc_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--rpc-url", default="http://127.0.0.1:8332")
+    parser.add_argument(
+        "--rpc-url",
+        default=os.environ.get("BHO_RPC_URL", "http://127.0.0.1:8332"),
+        help="node RPC URL (default: BHO_RPC_URL or http://127.0.0.1:8332)",
+    )
     parser.add_argument(
         "--rpc-cookie",
-        default=None,
-        help=f"cookie file (default {DEFAULT_COOKIE} unless BHO_RPC_USER and "
-        "BHO_RPC_PASSWORD are set)",
+        default=os.environ.get("BHO_RPC_COOKIE"),
+        help=f"cookie file (default: BHO_RPC_COOKIE, then {DEFAULT_COOKIE} unless "
+        "BHO_RPC_USER and BHO_RPC_PASSWORD are set)",
     )
 
 
@@ -95,10 +102,26 @@ def _parser() -> argparse.ArgumentParser:
     exp.add_argument(
         "--node-info",
         action="store_true",
-        help="record the Bitcoin Core version and tip in the manifest (needs RPC access)",
+        help="record the Bitcoin Core version and the bho verify checks in the manifest "
+        "(needs RPC access)",
     )
     _add_rpc_options(exp)
     exp.add_argument("--sqlite-cache-mb", type=int, default=1024)
+
+    ver = sub.add_parser("verify", help="cross-check the census against the node")
+    ver.add_argument("--db", required=True)
+    _add_rpc_options(ver)
+    ver.add_argument("--json", action="store_true", help="print the checks as JSON")
+
+    dif = sub.add_parser("diff", help="compare two JSON reports")
+    dif.add_argument("old", help="earlier report.json")
+    dif.add_argument("new", help="later report.json")
+    dif.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    dif.add_argument("--output", help="write to this file instead of stdout")
+
+    site = sub.add_parser("site", help="build the static results site from export bundles")
+    site.add_argument("--results", default="results", help="folder with export bundles")
+    site.add_argument("--out", required=True, help="output folder for the site")
 
     sub.add_parser("rules", help="list the rule catalog")
 
@@ -189,6 +212,40 @@ def _cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_verify(args: argparse.Namespace) -> int:
+    _require_db(args.db)
+    with Store(args.db) as store:
+        result = run_checks(store, _node(args))
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        for c in result["checks"]:
+            print(f"[{c['status'].upper():4}] {c['check']}: {c['detail']}")
+        print(f"overall: {result['status']}")
+    return 0 if result["status"] == "pass" else 1
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    try:
+        old = json.loads(Path(args.old).read_text(encoding="utf-8"))
+        new = json.loads(Path(args.new).read_text(encoding="utf-8"))
+        result = compare(old, new)
+    except (ValueError, KeyError) as exc:
+        raise RuntimeError(f"cannot compare the reports: {exc!r}") from exc
+    text = json.dumps(result, indent=2) + "\n" if args.format == "json" else render_diff(result)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def _cmd_site(args: argparse.Namespace) -> int:
+    runs = build_site(args.results, args.out)
+    print(f"site written to {args.out} with {len(runs)} run(s)")
+    return 0
+
+
 def _cmd_rules(_: argparse.Namespace) -> int:
     for rule in CATALOG:
         print(f"{rule.id}  [{rule.severity}]  {rule.title}")
@@ -217,6 +274,9 @@ def main(argv: list[str] | None = None) -> int:
         "scan": _cmd_scan,
         "report": _cmd_report,
         "export": _cmd_export,
+        "verify": _cmd_verify,
+        "diff": _cmd_diff,
+        "site": _cmd_site,
         "rules": _cmd_rules,
         "status": _cmd_status,
     }
@@ -225,6 +285,12 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("interrupted; completed blocks are saved, run scan again to resume", file=sys.stderr)
         return 130
-    except (RpcError, ScanError, MissingPrevoutError, OSError, RuntimeError) as exc:
+    except (
+        RpcError,
+        ScanError,
+        MissingPrevoutError,
+        OSError,
+        RuntimeError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
