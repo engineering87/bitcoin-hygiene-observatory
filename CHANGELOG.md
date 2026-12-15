@@ -32,7 +32,7 @@ All notable changes to this project are documented in this file. The format foll
 - Rules KH-NR-005 (short nonce commitment) and KH-KEY-005 (key used with both ECDSA and Schnorr); keys are compared by x coordinate across encodings.
 - Public network test on testnet4 or signet (`scripts/network_test.sh` and a weekly workflow): bounded sync, offline restart, every command on real transactions, verification against the node, report invariants, dashboard screenshots as artifacts.
 - Report invariants (`scripts/check_invariants.py`) run on every test chain, in the regtest smoke test, and in the public network test.
-- Dashboard browser check in CI (`scripts/screenshot.py --check`) on a synthetic demonstration bundle (`scripts/demo_site.py`); README screenshots of the dashboard, labelled as synthetic.
+- Dashboard browser check in CI (`scripts/screenshot.py --check`) on a synthetic demonstration bundle (`scripts/demo_site.py`); compact README screenshots of the dashboard (key figures and trends, quantum readiness charts), labelled as synthetic and rebuilt by `scripts/readme_screenshots.py`; the CI and the public network test produce the same images as artifacts.
 
 - DISCLAIMER.md with terms of use, prohibited uses, warranty disclaimer, and limitation of liability aligned with Apache-2.0 and CC BY 4.0; linked from the README, ETHICS.md, results license, website, dashboard, and every Markdown report.
 - Stronger redaction for published reports: findings carry calendar years instead of block heights, rare nonce findings are counted per year only, and `scripts/check_results.py` rejects bundles that break these rules. Full evidence reports carry a restricted notice.

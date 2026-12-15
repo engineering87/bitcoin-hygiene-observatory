@@ -51,7 +51,7 @@ jobs:
           grep " ${file}\$" SHA256SUMS | sha256sum -c -
           tar -xzf "${file}"
           echo "${PWD}/bitcoin-${BITCOIN_VERSION}/bin" >> "${GITHUB_PATH}"
-      - run: pip install . playwright
+      - run: pip install . playwright pillow
       - run: python -m playwright install --with-deps chromium
       - name: Use the larger temporary disk for the chain
         run: |
@@ -72,6 +72,9 @@ jobs:
           page="${WORK}/site/${NETWORK}-0-${HEIGHT}/index.html"
           python scripts/screenshot.py "${page}" "${WORK}/screenshots/dashboard.png"
           python scripts/screenshot.py "${page}" "${WORK}/screenshots/dashboard-full.png" --full-page
+          python scripts/readme_screenshots.py "${page}" \
+            "${NETWORK} public test network, heights 0 to ${HEIGHT}" \
+            --out "${WORK}/screenshots/readme"
       - name: Job summary
         if: always()
         run: |

@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install . playwright
+      - run: pip install . playwright pillow
       - run: python -m playwright install --with-deps chromium
       - name: Build the synthetic demo bundle and dashboard
         run: python scripts/demo_site.py "${RUNNER_TEMP}/demo"
@@ -92,6 +92,9 @@ jobs:
             --height 1420 --check
           python scripts/screenshot.py "${page}" "${RUNNER_TEMP}/demo/screenshots/dashboard-full.png" \
             --full-page --check
+          python scripts/readme_screenshots.py "${page}" \
+            "Synthetic demonstration data, not observations of any network" \
+            --out "${RUNNER_TEMP}/demo/screenshots/readme"
       - uses: actions/upload-artifact@v4
         with:
           name: dashboard-demo
