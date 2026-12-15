@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .report import format_duration
 
 COLORS = ("#2F6FB3", "#F2A33A", "#2E9E6A", "#C0504D", "#7A5CB8", "#5FB3F6", "#8C8C8C")
 
@@ -306,14 +307,21 @@ def _readiness(q: dict[str, Any] | None) -> list[str]:
         _panel(
             "Concentration of exposed value",
             _table(
-                ["Share of exposed value", "Keys or scripts holding it"],
+                ["Share of exposed value", "Units holding it"],
                 [[share, f"{(n or 0):,}"] for share, n in needed.items()],
                 numeric={1},
             ),
-            f"{conc['units']:,} locking keys or scripts hold exposed value. No key is identified.",
+            f"{conc['units']:,} units hold exposed value"
+            + (
+                f" ({conc['units_identified_by_key']:,} identified by public key, "
+                f"{conc['units'] - conc['units_identified_by_key']:,} by locking script)"
+                if "units_identified_by_key" in conc
+                else ""
+            )
+            + ". No key is identified.",
         ),
         _panel(
-            "Migration capacity (days of block space)",
+            "Migration capacity (time of block space)",
             _table(
                 ["Set", "Outputs", "Count", "All blocks", "25%", "10%"],
                 [
@@ -321,15 +329,15 @@ def _readiness(q: dict[str, Any] | None) -> list[str]:
                         _e(sc["set"]),
                         _e(sc["threshold"]),
                         f"{sc['outputs']:,}",
-                        f"{sc['days_of_blocks']['100%']:,}",
-                        f"{sc['days_of_blocks']['25%']:,}",
-                        f"{sc['days_of_blocks']['10%']:,}",
+                        format_duration(sc["days_of_blocks"]["100%"]),
+                        format_duration(sc["days_of_blocks"]["25%"]),
+                        format_duration(sc["days_of_blocks"]["10%"]),
                     ]
                     for sc in migration["scenarios"]
                 ],
                 numeric={2, 3, 4, 5},
             ),
-            _e(migration["assumptions"]["note"]),
+            migration["assumptions"]["note"],
         ),
         _panel(
             "Cost of a post-quantum spend",

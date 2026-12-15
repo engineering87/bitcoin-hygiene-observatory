@@ -41,6 +41,14 @@ bash scripts/regtest_smoke.sh
 
 The smoke test starts a throwaway regtest node, spends every wallet address type, scans, reports, and checks the results against what a fresh Bitcoin Core wallet must produce. It must print `SMOKE TEST PASSED` before you continue.
 
+Optionally, rehearse on a public network with real wallets on the same machine. This syncs testnet4 to the given height in its own data directory, runs every command, and needs no mainnet data:
+
+```bash
+NETWORK=testnet4 HEIGHT=30000 WORK=/data/bho-testnet4 bash scripts/network_test.sh
+```
+
+It must print `NETWORK TEST PASSED`. Delete the work directory afterwards.
+
 ## 4. Pilot: the last year of blocks
 
 ```bash

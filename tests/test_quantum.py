@@ -264,3 +264,26 @@ def test_csv_and_dashboard_carry_quantum_series(tmp_path):
     assert "Quantum readiness" in page and "Migration capacity" in page
     report.pop("quantum")
     assert "Quantum readiness" not in run_page(report, {"chain": "regtest"})
+
+
+def test_durations_read_well_from_minutes_to_years():
+    from bho.report import format_duration
+
+    assert format_duration(0) == "0"
+    assert format_duration(0.0005) == "0.7 minutes"
+    assert format_duration(0.5) == "12.0 hours"
+    assert format_duration(3.25) == "3.2 days"
+    assert format_duration(121.4) == "121 days"
+
+
+def test_dashboard_migration_table_is_readable(tmp_path):
+    import re
+
+    from bho.site import run_page
+
+    page = run_page(report_for(tmp_path)[0], {"chain": "regtest"})
+    migration = page[page.index("Migration capacity") :]
+    migration = migration[: migration.index("</table>")]
+    assert "minutes" in migration
+    assert not re.search(r">\d+\.\d{4,}<", migration), "raw day fractions in the table"
+    assert "&amp;#x27;" not in page, "note escaped twice"

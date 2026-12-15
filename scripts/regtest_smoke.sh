@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-WORK="$(mktemp -d)"
+WORK="${WORK:-$(mktemp -d)}"
 DATADIR="$WORK/node"
 DB="$WORK/census.sqlite"
 REPORT="$WORK/report.json"
@@ -82,6 +82,9 @@ bho export --db "$DB" --out "$WORK/results/regtest-smoke" --node-info \
 python3 "$(dirname "$0")/check_results.py" "$WORK/results"
 bho site --results "$WORK/results" --out "$WORK/site"
 bho diff "$REPORT" "$WORK/results/regtest-smoke/report.json" --output "$WORK/diff.md"
+echo "checking report invariants"
+python3 "$(dirname "$0")/check_invariants.py" "$REPORT" "$WORK/full.json" \
+  "$WORK/results/regtest-smoke/report.json"
 
 python3 - "$REPORT" <<'PY'
 import json
@@ -124,36 +127,14 @@ exposure = rules["KH-QX-001"]["result"]["exposed_unspent_by_class"]
 for cls in ("p2pkh", "p2sh", "p2wpkh", "p2tr"):
     if cls not in exposure:
         problems.append(f"no exposed {cls} outputs counted after key reuse")
-# Quantum readiness must agree with the exposure rule, which is computed
-# independently from the revealed hash tables.
 quantum = report["quantum"]
-total = rules["KH-QX-001"]["result"]["exposed_unspent_total"]
-last = quantum["history"]["monthly"][-1]
-if last["exposed_value_sats"] != total["value_sats"]:
-    problems.append(
-        f"exposure history ends at {last['exposed_value_sats']}, rule says {total['value_sats']}"
-    )
-net = sum(f["net_change_value_sats"] for f in quantum["flows"]["monthly"])
-if net != total["value_sats"]:
-    problems.append(f"exposure flows sum to {net}, rule says {total['value_sats']}")
 if not any(r["value_sats"] for r in quantum["value_in_flight"]["monthly"]):
     problems.append("no value in flight from hash protected outputs")
 if not any(r["taproot_share"] for r in quantum["new_outputs"]["monthly"]):
     problems.append("no new Taproot value counted")
-exposed_all = next(
-    s for s in quantum["migration"]["scenarios"]
-    if s["set"] == "exposed" and s["threshold"] == "all outputs"
-)
-if exposed_all["outputs"] != total["outputs"]:
-    problems.append("migration model and exposure rule count different exposed outputs")
 risk = stats["value_at_risk"]["total"]
 if risk["keys"] or risk["unspent_outputs"]:
     problems.append(f"fresh wallets reported compromised keys: {risk}")
-aged = sum(a["value_sats"] for a in quantum["exposure_age"])
-if aged != total["value_sats"]:
-    problems.append(f"exposure age sums to {aged}, rule says {total['value_sats']}")
-if stats["key_usage"]["attributed_keys"] != stats["population"]["distinct_attributed_keys"]:
-    problems.append("key usage and population disagree on attributed keys")
 print(json.dumps({"input_types": types, "exposed": exposure, "low_r": low_r}, indent=2))
 if problems:
     print("SMOKE TEST FAILED:")

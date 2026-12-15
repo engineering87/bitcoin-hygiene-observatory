@@ -12,6 +12,10 @@ A census is only useful if its numbers can be checked. The Observatory is valida
 
 The regtest smoke test (`scripts/regtest_smoke.sh`, run weekly in CI against Bitcoin Core) spends every wallet address type and requires: a signature from every wallet input, 100% low-R ECDSA signatures (Bitcoin Core grinds low-R), no nonce, key, or sighash findings, a passing `bho verify`, and exposure in every class that the test reuses on purpose.
 
+The public network test (`scripts/network_test.sh`, run weekly and on demand in CI) covers real transactions from real wallets. It syncs Bitcoin Core on testnet4 (or signet) from scratch up to a fixed height, restarts the node offline at that height, and runs `bho scan`, `bho verify` against the node's own totals, every report format, `bho export`, the results bundle check, the report invariants (section 5), `bho site`, and `bho diff`. The workflow keeps the redacted bundle, the dashboard, and screenshots as artifacts. Full evidence is produced and checked on the runner but never uploaded.
+
+The CI also builds a dashboard from synthetic demonstration data (`scripts/demo_site.py`) and opens it in Chromium (`scripts/screenshot.py --check`). The check fails on script errors, on HTML entities shown escaped twice, and on missing sections.
+
 ## 3. Consistency with the node (`bho verify`)
 
 Every published bundle records the result of `bho verify`, which compares the census with figures the node computes on its own:
@@ -53,3 +57,7 @@ For nonce reuse, Brengel and Rossow (RAID 2018) report that nonce reuse has recu
 - University of Liège, large-scale analysis of ECDSA nonce reuse across blockchains: https://orbi.uliege.be/bitstream/2268/339407/1/paper.pdf
 
 When a published run differs from these ranges by more than the expected differences explain, the difference is documented in the run's notes in `results/README.md` before publication.
+
+## 5. Report invariants
+
+`scripts/check_invariants.py` checks that a report agrees with itself. Each check compares two figures computed along different code paths: the incremental exposure history against the exposure rule, the sum of exposure flows against the exposed total (for scans from genesis), the exposure age and concentration tables against the same total, the migration model against the tracked value, the yearly and monthly series against the population totals, the key usage distribution against KH-KEY-002, and the class shares against one. A difference points to a bug, not to the data, so the checks hold on any network. They run on every test chain in the unit tests, in the regtest smoke test, and in the public network test.

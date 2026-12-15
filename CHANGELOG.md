@@ -30,6 +30,10 @@ All notable changes to this project are documented in this file. The format foll
 - Signature extraction for P2PK, P2PKH, P2WPKH, P2SH, P2SH-P2WPKH, P2WSH, bare multisig, and Taproot key and script paths.
 - Quantum readiness statistics: exposure history at every month and year end, exposure flows by cause, exposure of newly created value, value in flight, Taproot key path share, concentration of exposed value, early coinbase P2PK outputs, whole-set dormancy, and a migration capacity model with post-quantum spend costs. Exposure is tracked incrementally during the scan and cross-checked by `bho verify`.
 - Rules KH-NR-005 (short nonce commitment) and KH-KEY-005 (key used with both ECDSA and Schnorr); keys are compared by x coordinate across encodings.
+- Public network test on testnet4 or signet (`scripts/network_test.sh` and a weekly workflow): bounded sync, offline restart, every command on real transactions, verification against the node, report invariants, dashboard screenshots as artifacts.
+- Report invariants (`scripts/check_invariants.py`) run on every test chain, in the regtest smoke test, and in the public network test.
+- Dashboard browser check in CI (`scripts/screenshot.py --check`) on a synthetic demonstration bundle (`scripts/demo_site.py`); README screenshots of the dashboard, labelled as synthetic.
+
 - DISCLAIMER.md with terms of use, prohibited uses, warranty disclaimer, and limitation of liability aligned with Apache-2.0 and CC BY 4.0; linked from the README, ETHICS.md, results license, website, dashboard, and every Markdown report.
 - Stronger redaction for published reports: findings carry calendar years instead of block heights, rare nonce findings are counted per year only, and `scripts/check_results.py` rejects bundles that break these rules. Full evidence reports carry a restricted notice.
 - Classical value at risk: keys whose private key is computable from public data (nonce reuse, known nonces, trivial keys) and the unspent value still locked to them, matched through P2PK, Taproot, and revealed key and single-key script hashes (database schema 6).
@@ -43,4 +47,5 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Dashboard migration table showed raw day fractions and a note escaped twice; durations now read as minutes, hours, or days. Reports built from synthetic data carry a caveat that says so.
 - Genesis block outputs are no longer tracked: Bitcoin Core never adds them to the UTXO set, so they are unspendable and must not count as exposed. Found by `bho verify` in the first run against a real Bitcoin Core node.

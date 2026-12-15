@@ -276,7 +276,7 @@ Taproot spends by path (BIP-360 P2MR keeps only the script path):
 
 ### Concentration of exposed value
 
-Exposed value is held by 4 units (4 of them identified by their public key, the rest by locking script). Half of it sits behind 1 of them, 90% behind 2, and 99% behind 4: the number of keys an attacker would need to break for each share. No key is identified.
+Exposed value is held by 4 units (4 identified by public key, 0 by locking script). Half of it sits behind 1 of them, 90% behind 2, and 99% behind 4: the number of keys an attacker would need to break for each share. No key is identified.
 
 | Largest units | Share of exposed value |
 | --- | ---: |

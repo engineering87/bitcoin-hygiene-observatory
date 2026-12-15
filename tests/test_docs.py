@@ -69,3 +69,24 @@ def test_disclaimer_is_linked_and_matches_the_licenses():
     for name in ("README.md", "ETHICS.md", "results/LICENSE.md", "website/index.html"):
         assert "DISCLAIMER.md" in _read(name), name
     assert "DISCLAIMER.md" in _read("MANIFEST.in")
+
+
+def test_readme_images_exist():
+    import re
+
+    for path in re.findall(r'<img src="(assets/[^"]+)"', _read("README.md")):
+        assert (ROOT / path).is_file(), path
+
+
+def test_synthetic_reports_say_so(tmp_path):
+    from chainkit import FakeNode, coinbase
+
+    from bho.report import build_report
+    from bho.scanner import plan_scan, run_scan
+    from bho.store import Store
+
+    node = FakeNode([[coinbase("s", [])]], chain="synthetic")
+    with Store(tmp_path / "s.sqlite") as store:
+        run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        report = build_report(store)
+    assert any("Synthetic data" in c for c in report["caveats"])

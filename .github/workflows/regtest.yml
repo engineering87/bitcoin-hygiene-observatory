@@ -36,6 +36,25 @@ jobs:
           grep " ${file}\$" SHA256SUMS | sha256sum -c -
           tar -xzf "${file}"
           echo "${PWD}/bitcoin-${BITCOIN_VERSION}/bin" >> "${GITHUB_PATH}"
-      - run: pip install .
+      - run: pip install . playwright
+      - run: python -m playwright install --with-deps chromium
       - run: bitcoind -version | head -1
       - run: bash scripts/regtest_smoke.sh
+        env:
+          WORK: ${{ runner.temp }}/smoke
+      - name: Screenshot of the dashboard
+        run: >-
+          python scripts/screenshot.py
+          "${RUNNER_TEMP}/smoke/site/regtest-smoke/index.html"
+          "${RUNNER_TEMP}/smoke/screenshots/dashboard.png" --full-page
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regtest-smoke
+          path: |
+            ${{ runner.temp }}/smoke/results
+            ${{ runner.temp }}/smoke/site
+            ${{ runner.temp }}/smoke/screenshots
+            ${{ runner.temp }}/smoke/report.md
+          if-no-files-found: ignore
+          retention-days: 14

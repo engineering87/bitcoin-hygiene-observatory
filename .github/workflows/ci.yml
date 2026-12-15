@@ -69,3 +69,33 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  dashboard:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install . playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Build the synthetic demo bundle and dashboard
+        run: python scripts/demo_site.py "${RUNNER_TEMP}/demo"
+      - run: python scripts/check_results.py "${RUNNER_TEMP}/demo/results"
+      - run: python scripts/check_invariants.py "${RUNNER_TEMP}/demo/results/synthetic-demo/report.json"
+      - name: Render in a browser and check the page
+        run: |
+          set -euo pipefail
+          page="${RUNNER_TEMP}/demo/site/synthetic-demo/index.html"
+          python scripts/screenshot.py "${page}" "${RUNNER_TEMP}/demo/screenshots/dashboard.png" \
+            --height 1420 --check
+          python scripts/screenshot.py "${page}" "${RUNNER_TEMP}/demo/screenshots/dashboard-full.png" \
+            --full-page --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-demo
+          path: |
+            ${{ runner.temp }}/demo/site
+            ${{ runner.temp }}/demo/screenshots
+          retention-days: 14

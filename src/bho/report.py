@@ -40,6 +40,11 @@ def build_report(
     quantum = quantum_statistics(store.conn, statistics["yearly"])
     quantum["exposure_age"] = security.exposure_age(store.conn)
     caveats = []
+    if store.get_meta("chain") == "synthetic":
+        caveats.append(
+            "Synthetic data generated for demonstration. These figures are not observations "
+            "of Bitcoin or of any other network."
+        )
     if coverage["gaps"]:
         caveats.append("The scanned range has gaps; all figures are incomplete.")
     if coverage["from_height"] not in (None, 0):
@@ -117,8 +122,10 @@ def _pct(ratio: float | None, digits: int = 4) -> str:
     return "n/a" if ratio is None else f"{ratio * 100:.{digits}f}%"
 
 
-def _duration(days: float) -> str:
+def format_duration(days: float) -> str:
     """Days with precision that stays readable from minutes to years."""
+    if days == 0:
+        return "0"
     if days >= 10:
         return f"{days:,.0f} days"
     if days >= 1:
@@ -584,8 +591,9 @@ def _readiness_section(q: dict[str, Any]) -> list[str]:
         "",
         "### Concentration of exposed value",
         "",
-        f"Exposed value is held by {conc['units']:,} units ({conc['units_identified_by_key']:,} "
-        f"of them identified by their public key, the rest by locking script). Half of it "
+        f"Exposed value is held by {conc['units']:,} units "
+        f"({conc['units_identified_by_key']:,} identified by public key, "
+        f"{conc['units'] - conc['units_identified_by_key']:,} by locking script). Half of it "
         f"sits behind {needed['50%'] or 0:,} of them, 90% behind {needed['90%'] or 0:,}, and "
         f"99% behind {needed['99%'] or 0:,}: the number of keys an attacker would need to "
         "break for each share. No key is identified.",
@@ -633,8 +641,8 @@ def _readiness_section(q: dict[str, Any]) -> list[str]:
         d = sc["days_of_blocks"]
         lines.append(
             f"| {sc['set']} | {sc['threshold']} | {sc['outputs']:,} | {_btc(sc['value_sats'])} | "
-            f"{sc['full_blocks']:,.2f} | {_duration(d['100%'])} | {_duration(d['25%'])} | "
-            f"{_duration(d['10%'])} |"
+            f"{sc['full_blocks']:,.2f} | {format_duration(d['100%'])} | "
+            f"{format_duration(d['25%'])} | {format_duration(d['10%'])} |"
         )
     lines += [
         "",

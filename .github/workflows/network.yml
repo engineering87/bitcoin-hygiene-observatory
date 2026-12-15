@@ -1,0 +1,95 @@
+name: Public network test
+
+# Syncs Bitcoin Core on a public test network up to a fixed height, then runs
+# every bho command on real transactions from real wallets. The results are
+# checked against the node's own totals (bho verify), the results bundle rules,
+# and the report invariants. The dashboard, screenshots, and the redacted
+# results bundle are kept as artifacts. Slow, so it runs weekly and on demand.
+
+on:
+  schedule:
+    - cron: "41 2 * * 0"
+  workflow_dispatch:
+    inputs:
+      network:
+        description: Public test network
+        type: choice
+        options: [testnet4, signet]
+        default: testnet4
+      height:
+        description: Last block to sync and scan
+        default: "30000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: network-test
+  cancel-in-progress: false
+
+env:
+  BITCOIN_VERSION: "31.1"
+  NETWORK: ${{ inputs.network || 'testnet4' }}
+  HEIGHT: ${{ inputs.height || '30000' }}
+
+jobs:
+  network:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Download and verify Bitcoin Core
+        run: |
+          set -euo pipefail
+          base="https://bitcoincore.org/bin/bitcoin-core-${BITCOIN_VERSION}"
+          file="bitcoin-${BITCOIN_VERSION}-x86_64-linux-gnu.tar.gz"
+          curl -fsSLO "${base}/${file}"
+          curl -fsSLO "${base}/SHA256SUMS"
+          grep " ${file}\$" SHA256SUMS | sha256sum -c -
+          tar -xzf "${file}"
+          echo "${PWD}/bitcoin-${BITCOIN_VERSION}/bin" >> "${GITHUB_PATH}"
+      - run: pip install . playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Use the larger temporary disk for the chain
+        run: |
+          set -euo pipefail
+          if sudo mkdir -p /mnt/bho 2>/dev/null; then
+            sudo chown "$(id -u):$(id -g)" /mnt/bho
+            echo "WORK=/mnt/bho" >> "${GITHUB_ENV}"
+          else
+            mkdir -p "${RUNNER_TEMP}/bho"
+            echo "WORK=${RUNNER_TEMP}/bho" >> "${GITHUB_ENV}"
+          fi
+          df -h / /mnt || true
+      - name: Sync, scan, verify, report, export, and check
+        run: bash scripts/network_test.sh
+      - name: Screenshots of the dashboard
+        run: |
+          set -euo pipefail
+          page="${WORK}/site/${NETWORK}-0-${HEIGHT}/index.html"
+          python scripts/screenshot.py "${page}" "${WORK}/screenshots/dashboard.png"
+          python scripts/screenshot.py "${page}" "${WORK}/screenshots/dashboard-full.png" --full-page
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f "${WORK}/report.md" ]; then
+            sed -n '/^## Key figures/,/^## Extraction coverage/p' "${WORK}/report.md" \
+              | sed '$d' >> "${GITHUB_STEP_SUMMARY}"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.NETWORK }}-${{ env.HEIGHT }}
+          path: |
+            ${{ env.WORK }}/results
+            ${{ env.WORK }}/site
+            ${{ env.WORK }}/screenshots
+            ${{ env.WORK }}/report.md
+            ${{ env.WORK }}/verify.json
+            ${{ env.WORK }}/diff.md
+            ${{ env.WORK }}/node/${{ env.NETWORK }}/debug.log
+          if-no-files-found: ignore
+          retention-days: 30
