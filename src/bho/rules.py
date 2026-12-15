@@ -69,6 +69,17 @@ CATALOG: tuple[Rule, ...] = (
         (),
     ),
     Rule(
+        "KH-NR-005",
+        "Short nonce commitment",
+        "medium",
+        "nonce",
+        "The nonce commitment is below 2^224 (32 or more leading zero bits). A random nonce "
+        "does this with probability 2^-32, so such signatures point to deliberately small or "
+        "biased nonces, which lattice attacks can exploit. Counted only; publicly known "
+        "values such as k = 1/2 are also reported by KH-NR-004.",
+        ("Breitner and Heninger, FC 2019",),
+    ),
+    Rule(
         "KH-SIG-001",
         "High-S ECDSA signature",
         "low",
@@ -162,6 +173,15 @@ CATALOG: tuple[Rule, ...] = (
         (),
     ),
     Rule(
+        "KH-KEY-005",
+        "Public key used with both ECDSA and Schnorr",
+        "low",
+        "key",
+        "The same key (by x coordinate) signs with ECDSA and with BIP340 Schnorr. BIP340 "
+        "advises against reusing keys across signature schemes.",
+        ("BIP340",),
+    ),
+    Rule(
         "KH-QX-001",
         "Unspent value locked to an exposed public key",
         "medium",
@@ -180,7 +200,11 @@ RULES_BY_ID = {r.id: r for r in CATALOG}
 
 INHERENT_CLASSES = ("p2pk", "p2ms", "p2tr")
 
-EXPOSED_SQL = (
+# Exposure is maintained incrementally during the scan (outputs.exposed).
+EXPOSED_SQL = "(o.exposed = 1)"
+
+# The same definition recomputed from scratch; bho verify checks that both agree.
+RECOMPUTED_EXPOSED_SQL = (
     "((o.flags & 1) = 0 AND (o.cls IN ('p2pk', 'p2ms', 'p2tr') "
     "OR (o.cls IN ('p2pkh', 'p2wpkh') AND o.key IN (SELECT key_hash FROM revealed_key_hashes)) "
     "OR (o.cls IN ('p2sh', 'p2wsh') "
@@ -471,6 +495,7 @@ COUNT_RULES = (
     ("KH-SIG-003", "(CASE WHEN scheme = 0 THEN sighash & 31 ELSE sighash & 3 END) = 2"),
     ("KH-SIG-004", "(flags & 8) != 0"),
     ("KH-SIG-006", "(flags & 256) != 0"),
+    ("KH-NR-005", "(flags & 512) != 0"),
 )
 
 
@@ -536,6 +561,11 @@ def evaluate(
         uncompressed[1],
     )
     results["KH-KEY-002"] = wrap("KH-KEY-002", {"reused_keys": reused}, reused)
+    cross_scheme = conn.execute(
+        "SELECT COUNT(*) FROM (SELECT key_id FROM signatures WHERE key_id IS NOT NULL "
+        "GROUP BY key_id HAVING MIN(scheme) <> MAX(scheme))"
+    ).fetchone()[0]
+    results["KH-KEY-005"] = wrap("KH-KEY-005", {"keys": cross_scheme}, cross_scheme)
     trivial = _trivial_keys(conn)
     results["KH-KEY-003"] = wrap(
         "KH-KEY-003", trivial, trivial["distinct_keys"] + trivial["unspent_outputs"]

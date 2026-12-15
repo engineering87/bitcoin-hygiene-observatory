@@ -61,6 +61,7 @@ class OutputRecord:
     key: bytes | None
     invalid_key: bool = False
     trivial_key: str | None = None
+    coinbase: bool = False
 
 
 @dataclass
@@ -72,13 +73,14 @@ class TxFacts:
     revealed_script_hashes: list[bytes] = field(default_factory=list)
     transactions: int = 0
     inputs: int = 0
-    # prevout class -> [inputs, inputs with at least one extracted signature]
+    # prevout class -> [inputs, inputs with an extracted signature, value spent]
     coverage: dict[str, list[int]] = field(default_factory=dict)
 
-    def count_input(self, cls: str, signed: bool) -> None:
-        entry = self.coverage.setdefault(cls, [0, 0])
+    def count_input(self, cls: str, signed: bool, value_sats: int = 0) -> None:
+        entry = self.coverage.setdefault(cls, [0, 0, 0])
         entry[0] += 1
         entry[1] += int(signed)
+        entry[2] += value_sats
 
     def merge(self, other: TxFacts) -> None:
         self.signatures.extend(other.signatures)
@@ -88,10 +90,11 @@ class TxFacts:
         self.revealed_script_hashes.extend(other.revealed_script_hashes)
         self.transactions += other.transactions
         self.inputs += other.inputs
-        for cls, (n, signed) in other.coverage.items():
-            entry = self.coverage.setdefault(cls, [0, 0])
+        for cls, (n, signed, value) in other.coverage.items():
+            entry = self.coverage.setdefault(cls, [0, 0, 0])
             entry[0] += n
             entry[1] += signed
+            entry[2] += value
 
 
 def btc_to_sats(value: Any) -> int:
@@ -308,13 +311,14 @@ def extract_transaction(tx_obj: dict[str, Any], height: int, tx_index: int = 0) 
     facts = TxFacts(transactions=1)
     txid = bytes.fromhex(tx_obj["txid"])
     vouts = tx_obj.get("vout", [])
+    is_coinbase = any("coinbase" in v for v in tx_obj.get("vin", []))
     for vin_index, vin_obj in enumerate(tx_obj.get("vin", [])):
         if "coinbase" in vin_obj:
             continue
         facts.inputs += 1
         col = _Collector(facts, txid, tx_index, vin_index, height, len(vouts))
         cls = _input_facts(facts, vin_obj, col)
-        facts.count_input(cls, col.index > 0)
+        facts.count_input(cls, col.index > 0, btc_to_sats(vin_obj["prevout"]["value"]))
     for vout in vouts:
         spk = _hex(vout["scriptPubKey"].get("hex"))
         c = sc.classify(spk)
@@ -331,6 +335,7 @@ def extract_transaction(tx_obj: dict[str, Any], height: int, tx_index: int = 0) 
                 key=c.key,
                 invalid_key=invalid,
                 trivial_key=trivial,
+                coinbase=is_coinbase,
             )
         )
     return facts

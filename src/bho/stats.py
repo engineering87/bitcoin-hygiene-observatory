@@ -23,6 +23,7 @@ SIGNATURE_METRICS: tuple[tuple[str, str, str, str], ...] = (
     ("trivial_key", "Signatures by keys with a trivial private key", "(s.flags & 128) != 0", "all"),
     ("high_s", "High-S ECDSA signatures", "(s.flags & 1) != 0", "ecdsa"),
     ("low_r", "Low-R ECDSA signatures (r below 2^255)", "(s.flags & 32) != 0", "ecdsa"),
+    ("short_nonce", "Signatures with a nonce below 2^224", "(s.flags & 512) != 0", "all"),
     (
         "non_strict_der",
         "Non-strict DER ECDSA signatures",

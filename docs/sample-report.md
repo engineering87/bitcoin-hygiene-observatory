@@ -7,7 +7,7 @@
 - Heights: 0 to 3 (4 blocks)
 - Last block hash: `0000000000000000000000000000000000000000000000000000000000000003`
 - Evidence mode: redacted
-- Generated: 2026-12-14T00:00:00+00:00
+- Generated: 2026-12-15T00:00:00+00:00
 
 ## Key figures
 
@@ -50,6 +50,7 @@ _Inputs without an extracted signature are mostly scripts that need no signature
 | Signatures by keys with a trivial private key | 7 | all | 100.0000% | 1,000,000.0 |
 | High-S ECDSA signatures | 0 | ecdsa | 0.0000% | 0.0 |
 | Low-R ECDSA signatures (r below 2^255) | 4 | ecdsa | 66.6667% | 666,666.7 |
+| Signatures with a nonce below 2^224 | 0 | all | 0.0000% | 0.0 |
 | Non-strict DER ECDSA signatures | 0 | ecdsa | 0.0000% | 0.0 |
 | SIGHASH_NONE signatures | 1 | all | 14.2857% | 142,857.1 |
 | SIGHASH_SINGLE bug signatures | 1 | ecdsa | 16.6667% | 166,666.7 |
@@ -81,6 +82,7 @@ _Inputs without an extracted signature are mostly scripts that need no signature
 | KH-NR-002 | high | Nonce shared across different public keys | 1 |
 | KH-NR-003 | high | Repeated nonce with an unattributed key | 0 |
 | KH-NR-004 | critical | Signature with a publicly known nonce | 2 |
+| KH-NR-005 | medium | Short nonce commitment | 0 |
 | KH-SIG-001 | low | High-S ECDSA signature | 0 |
 | KH-SIG-002 | info | Non-strict DER encoding | 0 |
 | KH-SIG-003 | medium | SIGHASH_NONE signature | 1 |
@@ -91,6 +93,7 @@ _Inputs without an extracted signature are mostly scripts that need no signature
 | KH-KEY-002 | low | Public key reused across transactions | 1 |
 | KH-KEY-003 | high | Public key with a trivially small private key | 7 |
 | KH-KEY-004 | info | Output locked to an invalid public key | 0 |
+| KH-KEY-005 | low | Public key used with both ECDSA and Schnorr | 0 |
 | KH-QX-001 | medium | Unspent value locked to an exposed public key | 4 |
 
 ## KH-NR-001: Nonce reuse under one public key
@@ -148,6 +151,17 @@ Unspent value whose public key is already visible on chain. A cryptographically 
 | 10 to 100 BTC | 1 | 25.00000000 BTC |
 | 100 BTC and above | 0 | 0.00000000 BTC |
 
+### By time unspent (dormancy)
+
+Time between the block that created the output and the last scanned block. Long dormant exposed value may belong to lost keys that can never migrate.
+
+| Unspent for | Exposed outputs | Exposed value |
+| --- | ---: | ---: |
+| less than 1 year | 2 | 1.40000000 BTC |
+| 1 to 5 years | 1 | 9.00000000 BTC |
+| 5 to 10 years | 1 | 25.00000000 BTC |
+| 10 years or more | 0 | 0.00000000 BTC |
+
 ### By year the output was created
 
 | Year | Exposed outputs | Exposed value |
@@ -157,6 +171,98 @@ Unspent value whose public key is already visible on chain. A cryptographically 
 | 2024 | 2 | 1.40000000 BTC |
 
 _Covers outputs created inside the scanned range only. Outputs created before the first scanned height are not tracked. Issued supply is the protocol subsidy schedule through the last scanned height, an upper bound on spendable supply._
+
+## Quantum readiness
+
+How exposure formed and changed over time, what creates it today, how concentrated it is, and how much block space a migration would need. Definitions are in `docs/quantum-analysis.md`.
+
+### Exposure over time
+
+Year-end values (the last point is the last scanned block). Monthly values are in the JSON report.
+
+| Year | By design | By reuse | Exposed total | Hash protected |
+| --- | ---: | ---: | ---: | ---: |
+| 2016 | 26.00000000 BTC | 10.00000000 BTC | 36.00000000 BTC | 41.00000000 BTC |
+| 2020 | 26.00000000 BTC | 0.00000000 BTC | 26.00000000 BTC | 49.90000000 BTC |
+| 2024 | 25.90000000 BTC | 9.50000000 BTC | 35.40000000 BTC | 40.80000000 BTC |
+
+### What makes value exposed
+
+Value that became exposed per year, by cause, and exposed value that was spent.
+
+| Year | Created by design | Sent to a revealed key | Revealed by a spend | Exposed and spent | Net change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2016 | 26.00000000 BTC | 0.00000000 BTC | 10.00000000 BTC | 0.00000000 BTC | 36.00000000 BTC |
+| 2020 | 0.00000000 BTC | 0.00000000 BTC | 0.00000000 BTC | 10.00000000 BTC | -10.00000000 BTC |
+| 2024 | 0.90000000 BTC | 0.00000000 BTC | 9.50000000 BTC | 1.00000000 BTC | 9.40000000 BTC |
+
+### New outputs
+
+Share of newly created value per year that is exposed from the start: by design (P2PK, bare multisig, Taproot) or because it goes to a key or script hash already revealed (share of new hash protected value). Value in flight is the value spent from hash protected outputs, whose keys appear only at broadcast and are open to a short-range attack until confirmation.
+
+| Year | New value | Exposed by design | Sent to revealed hashes | Taproot share | Value in flight per block |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2016 | 127.00000000 BTC | 20.47% | 0.00% | 0.79% | 0.05000000 BTC |
+| 2020 | 10.90000000 BTC | 0.00% | 0.00% | 0.00% | 0.20000000 BTC |
+| 2024 | 40.30000000 BTC | 2.23% | 0.00% | 2.23% | 0.30000000 BTC |
+
+Taproot spends by path (BIP-360 P2MR keeps only the script path):
+
+| Year | Key path | Script path | Key path share |
+| --- | ---: | ---: | ---: |
+| 2024 | 1 | 0 | 100.00% |
+
+### Concentration of exposed value
+
+Exposed value is held by 4 locking keys or scripts. Half of it sits behind 1 of them, 90% behind 2, and 99% behind 4: the number of keys an attacker would need to break for each share. No key is identified.
+
+| Exposed value per key or script | Units | Value |
+| --- | ---: | ---: |
+| below 1 BTC | 2 | 1.40000000 BTC |
+| 1 to 10 BTC | 1 | 9.00000000 BTC |
+| 10 to 100 BTC | 1 | 25.00000000 BTC |
+| 100 to 1,000 BTC | 0 | 0.00000000 BTC |
+| 1,000 BTC and above | 0 | 0.00000000 BTC |
+
+_One private key can appear as several units (for example a P2PK key and its P2PKH hash), so these counts are an upper bound on the keys an attacker needs._
+
+### Early mining outputs and long dormant value
+
+Unspent P2PK coinbase outputs created before 2011: 0 outputs, 0.00000000 BTC, all with visible keys. Under a legacy signature sunset (BIP-361), long dormant value is the part least likely to migrate:
+
+| Unspent for | Outputs | Value | Of which exposed |
+| --- | ---: | ---: | ---: |
+| less than 1 year | 3 | 40.30000000 BTC | 1.40000000 BTC |
+| 1 to 5 years | 2 | 10.90000000 BTC | 9.00000000 BTC |
+| 5 to 10 years | 1 | 25.00000000 BTC | 25.00000000 BTC |
+| 10 to 15 years | 0 | 0.00000000 BTC | 0.00000000 BTC |
+| 15 years or more | 0 | 0.00000000 BTC | 0.00000000 BTC |
+
+### Migration capacity model
+
+Days of block space needed to move outputs into post-quantum outputs, one output per transaction, at three shares of block space.
+
+| Set | Outputs | Count | Value | 100% of blocks | 25% | 10% |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| exposed | all outputs | 4 | 35.40000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+| exposed | 0.01 BTC and above | 4 | 35.40000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+| exposed | 1 BTC and above | 2 | 34.00000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+| exposed | 10 BTC and above | 1 | 25.00000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+| all tracked | all outputs | 6 | 76.20000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+| all tracked | 0.01 BTC and above | 6 | 76.20000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+| all tracked | 1 BTC and above | 4 | 74.80000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+| all tracked | 10 BTC and above | 2 | 63.90000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+
+Cost of spending a post-quantum output afterwards (one input, two outputs):
+
+| Scheme | Public key | Signature | Input vbytes | Transactions per block | Throughput vs today |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| secp256k1 Schnorr (today) | 32 B | 64 B | 65.5 | 6,172 | 100.0% |
+| FN-DSA-512 (Falcon) | 897 B | 666 B | 432.2 | 1,891 | 30.6% |
+| ML-DSA-44 | 1,312 B | 2,420 B | 974.5 | 933 | 15.1% |
+| SLH-DSA-128s | 32 B | 7,856 B | 2,013.5 | 473 | 7.7% |
+
+_Capacity estimate, not a forecast. Migration spends legacy inputs into small post-quantum outputs (a 32 byte witness program, as in BIP-360 P2MR); post-quantum signature sizes matter when those outputs are spent later, which the spend cost table shows. 'Inputs only' assumes ideal consolidation._
 
 ## Yearly series
 

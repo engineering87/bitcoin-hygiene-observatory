@@ -5,12 +5,13 @@ Rule identifiers are stable. A rule whose meaning changes gets a new identifier,
 All rules run over the SQLite database built by `bho scan`. The relevant tables are:
 
 - `signatures`: one row per extracted signature, with digests of the nonce commitment, of the normalized `s` (`min(s, n - s)`), and of the signing public key when it can be attributed without computing message digests, plus the sighash byte, encoding flags, the input type, and a `height:tx_index:vin` locator.
-- `outputs`: unspent tracked outputs (P2PK, bare multisig, P2TR, P2PKH, P2WPKH, P2SH, P2WSH) with value, creation height, and key quality flags (invalid key, trivial key). Spent outputs are deleted.
-- `input_coverage`: per block and spent output class, the number of inputs and how many yielded at least one signature.
+- `outputs`: unspent tracked outputs (P2PK, bare multisig, P2TR, P2PKH, P2WPKH, P2SH, P2WSH) with value, creation height, flags (invalid key, trivial key, coinbase), and an `exposed` flag maintained during the scan. Spent outputs are deleted.
+- `input_coverage`: per block and spent output class, the number of inputs, how many yielded at least one signature, and the value they spent.
+- `exposure_totals`, `exposure_flows`, `exposure_snapshots`, `output_creation`: running exposure totals, what changed them in each block, month-end snapshots, and new outputs per block and class. They feed the quantum readiness statistics (`docs/quantum-analysis.md`).
 - `revealed_key_hashes`: key hashes whose public key became visible through a P2PKH, P2WPKH, or P2SH-P2WPKH spend.
 - `revealed_script_hashes`: P2SH and P2WSH script hashes whose revealed script contains public keys.
 
-Digests are BLAKE2b with 12 bytes for nonces and keys and 8 bytes for `s`. Comparing digests instead of raw values changes no result in practice: at mainnet scale the chance of any accidental collision is far below one in a billion.
+Keys are digested by their x coordinate, so the compressed, uncompressed, and x-only (BIP340) encodings of one key are the same key. Digests are BLAKE2b with 12 bytes for nonces and keys and 8 bytes for `s`. Comparing digests instead of raw values changes no result in practice: at mainnet scale the chance of any accidental collision is far below one in a billion.
 
 ## Nonce rules
 
@@ -43,6 +44,14 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 **Impact:** a nonce that everyone knows reveals the signing key from one signature. No second signature is needed.
 
 **Reporting:** grouped by the known scalar, with signature counts and distinct keys. Groups of KH-NR-001 to 003 also carry a `known_nonce` label when their nonce is in the table.
+
+### KH-NR-005: Short nonce commitment (medium)
+
+**Condition:** the 32-byte nonce commitment (ECDSA `r` or BIP340 `R`) starts with four zero bytes, so it is below 2^224.
+
+**Impact:** a random nonce does this with probability 2^-32, about one signature in four billion. More than a handful of such signatures means deliberately small nonces or a biased generator. Biased nonces leak the key to lattice attacks even without reuse. The Observatory counts these signatures and never attempts such an attack.
+
+**False positives:** the publicly known nonce for `k = 1/2` (KH-NR-004) also has this shape and is counted by both rules. Expect a few random hits on the full chain.
 
 ## Signature rules
 
@@ -96,13 +105,19 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 
 **Impact:** the output can never be spent. Its value is burned and is excluded from the quantum exposure census.
 
+### KH-KEY-005: Public key used with both ECDSA and Schnorr (low)
+
+**Condition:** one key, compared by x coordinate, has attributed signatures under both ECDSA and BIP340 Schnorr.
+
+**Impact:** BIP340 advises against using one key with two signature schemes, because a weakness in either can affect the other. Findings count keys; no key is listed.
+
 ## Exposure rules
 
 ### KH-QX-001: Unspent value locked to an exposed public key (medium)
 
 **Condition:** an output created in the scanned range is still unspent at the last scanned height and either:
 
-- is P2PK, bare multisig, or P2TR, where the key is part of the output itself,
+- is P2PK, bare multisig, or P2TR, where the key is part of the output itself (exposed by design),
 - is P2PKH or P2WPKH and its key hash appears in `revealed_key_hashes`, at any height, or
 - is P2SH or P2WSH and its script hash appears in `revealed_script_hashes`, at any height.
 

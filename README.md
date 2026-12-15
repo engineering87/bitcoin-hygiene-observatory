@@ -112,6 +112,7 @@ The node image is built from the official Bitcoin Core release tarball, checked 
 | KH-NR-002 | high | Same nonce under two or more different public keys |
 | KH-NR-003 | high | Repeated nonce where a signing key cannot be attributed |
 | KH-NR-004 | critical | Nonce equal to `x(kG)` for a publicly known `k`: one signature reveals the key |
+| KH-NR-005 | medium | Nonce commitment below 2^224, a sign of small or biased nonces |
 | KH-SIG-001 | low | High-S ECDSA signatures |
 | KH-SIG-002 | info | Non-strict DER encodings (pre-BIP66) |
 | KH-SIG-003 | medium | `SIGHASH_NONE` signatures |
@@ -122,6 +123,7 @@ The node image is built from the official Bitcoin Core release tarball, checked 
 | KH-KEY-002 | low | Public keys reused across transactions |
 | KH-KEY-003 | high | Public keys with a trivially small private key |
 | KH-KEY-004 | info | Outputs locked to invalid public keys (burned, excluded from exposure) |
+| KH-KEY-005 | low | Public keys used with both ECDSA and Schnorr |
 | KH-QX-001 | medium | Unspent value locked to an exposed public key |
 
 Definitions, conditions, and known false positives are in [docs/rules.md](docs/rules.md).

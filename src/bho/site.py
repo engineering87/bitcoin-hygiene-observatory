@@ -212,6 +212,87 @@ def _panel(title: str, content: str, note: str = "") -> str:
     return f'<div class="panel"><h3>{_e(title)}</h3>{content}{extra}</div>'
 
 
+def _readiness(q: dict[str, Any] | None) -> list[str]:
+    """Quantum readiness panels; reports older than schema 5 have none."""
+    if not q:
+        return []
+    history = q["history"]["yearly"]
+    hist_years = [p["period"] for p in history]
+    new = q["new_outputs"]["yearly"]
+    conc = q["concentration"]
+    needed = conc["units_holding_share_of_exposed_value"]
+    migration = q["migration"]
+    return [
+        "<h2>Quantum readiness</h2>",
+        '<div class="grid">',
+        _panel(
+            "Exposed value at each year end (BTC)",
+            chart(
+                hist_years,
+                {
+                    "By design": [p["inherent_value_sats"] / 1e8 for p in history],
+                    "By reuse": [p["revealed_value_sats"] / 1e8 for p in history],
+                    "Hash protected": [p["hash_protected_value_sats"] / 1e8 for p in history],
+                },
+            ),
+        ),
+        _panel(
+            "New value that is exposed from the start",
+            chart(
+                [r["period"] for r in new],
+                {
+                    "Exposed by design": [r["exposed_by_design_share"] for r in new],
+                    "Sent to revealed hashes": [
+                        r["reused_at_creation_share_of_hashed"] for r in new
+                    ],
+                    "Taproot": [r["taproot_share"] for r in new],
+                },
+                percent=True,
+            ),
+        ),
+        _panel(
+            "Concentration of exposed value",
+            _table(
+                ["Share of exposed value", "Keys or scripts holding it"],
+                [[share, f"{(n or 0):,}"] for share, n in needed.items()],
+                numeric={1},
+            ),
+            f"{conc['units']:,} locking keys or scripts hold exposed value. No key is identified.",
+        ),
+        _panel(
+            "Migration capacity (days of block space)",
+            _table(
+                ["Set", "Outputs", "Count", "All blocks", "25%", "10%"],
+                [
+                    [
+                        _e(sc["set"]),
+                        _e(sc["threshold"]),
+                        f"{sc['outputs']:,}",
+                        f"{sc['days_of_blocks']['100%']:,}",
+                        f"{sc['days_of_blocks']['25%']:,}",
+                        f"{sc['days_of_blocks']['10%']:,}",
+                    ]
+                    for sc in migration["scenarios"]
+                ],
+                numeric={2, 3, 4, 5},
+            ),
+            _e(migration["assumptions"]["note"]),
+        ),
+        _panel(
+            "Cost of a post-quantum spend",
+            _table(
+                ["Scheme", "Input vbytes", "Throughput vs today"],
+                [
+                    [_e(c["scheme"]), f"{c['input_vbytes']:,}", _pct(c["throughput_vs_today"], 1)]
+                    for c in migration["post_quantum_spend_cost"]
+                ],
+                numeric={1, 2},
+            ),
+        ),
+        "</div>",
+    ]
+
+
 def run_page(report: dict[str, Any], manifest: dict[str, Any]) -> str:
     """Render the page of one run."""
     stats = report["statistics"]
@@ -357,6 +438,7 @@ def run_page(report: dict[str, Any], manifest: dict[str, Any]) -> str:
             ),
         ),
         "</div>",
+        *_readiness(report.get("quantum")),
         "<h2>Rules</h2>",
         _table(
             ["Rule", "Severity", "Title", "Findings"],

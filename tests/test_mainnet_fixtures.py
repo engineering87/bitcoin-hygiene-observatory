@@ -32,12 +32,12 @@ def test_extraction_invariants_on_real_blocks(path):
     facts = extract_block(block)
     rows = block_rows(int(block["height"]), block["hash"], int(block["time"]), facts)
     assert facts.transactions == len(block["tx"])
-    assert sum(n for n, _ in facts.coverage.values()) == facts.inputs
+    assert sum(c[0] for c in facts.coverage.values()) == facts.inputs
     assert len(rows.signatures) == len(facts.signatures)
     # Every key spend of a standard single key template must yield a signature.
     for cls in ("p2pk", "p2pkh", "p2wpkh"):
         if cls in facts.coverage:
-            inputs, signed = facts.coverage[cls]
+            inputs, signed, _ = facts.coverage[cls]
             assert signed == inputs, (cls, inputs, signed)
 
 

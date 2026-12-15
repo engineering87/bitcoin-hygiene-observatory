@@ -25,13 +25,15 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import curve
 from .extract import TxFacts
 from .sig import STANDARD_ECDSA_SIGHASH
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 
 INPUT_TYPES: tuple[str, ...] = (
     "p2pk",
@@ -57,9 +59,16 @@ FLAG_LOW_R = 32
 FLAG_TRIVIAL_NONCE = 64
 FLAG_TRIVIAL_KEY = 128
 FLAG_NONSTANDARD_SIGHASH = 256
+FLAG_SHORT_NONCE = 512
 
 OUTPUT_INVALID_KEY = 1
 OUTPUT_TRIVIAL_KEY = 2
+OUTPUT_COINBASE = 4
+
+# Exposure mechanisms by output class.
+INHERENT_CLASSES = ("p2pk", "p2ms", "p2tr")
+KEY_HASH_CLASSES = ("p2pkh", "p2wpkh")
+SCRIPT_HASH_CLASSES = ("p2sh", "p2wsh")
 
 SCHEME_ECDSA = 0
 SCHEME_SCHNORR = 1
@@ -67,6 +76,11 @@ SCHEME_SCHNORR = 1
 NONCE_ID_BYTES = 12
 KEY_ID_BYTES = 12
 S_TAG_BYTES = 8
+
+
+def month_of(block_time: int) -> str:
+    """UTC calendar month of a block timestamp, as YYYY-MM."""
+    return datetime.fromtimestamp(block_time, tz=timezone.utc).strftime("%Y-%m")
 
 
 def digest(data: bytes, size: int, person: bytes) -> bytes:
@@ -78,7 +92,14 @@ def nonce_id(nonce: bytes) -> bytes:
 
 
 def key_id(pubkey: bytes) -> bytes:
-    return digest(pubkey, KEY_ID_BYTES, b"bho-key")
+    """Identifier of a public key by its x coordinate.
+
+    Compressed, uncompressed, and x-only encodings of one key share an
+    identifier, and so do P and -P, whose private keys d and n - d are
+    trivially related. This makes nonce reuse and key reuse detection exact
+    across encodings and across ECDSA and Schnorr.
+    """
+    return digest(curve.key_x(pubkey) or pubkey, KEY_ID_BYTES, b"bho-key")
 
 
 def s_tag(s_normalized: int) -> bytes:
@@ -122,14 +143,49 @@ CREATE TABLE IF NOT EXISTS outputs (
     cls        TEXT    NOT NULL,
     key        BLOB,
     flags      INTEGER NOT NULL DEFAULT 0,
+    exposed    INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (txid, n)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_outputs_key ON outputs (key);
 CREATE TABLE IF NOT EXISTS input_coverage (
-    height INTEGER NOT NULL,
-    cls    TEXT    NOT NULL,
-    inputs INTEGER NOT NULL,
-    signed INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    cls        TEXT    NOT NULL,
+    inputs     INTEGER NOT NULL,
+    signed     INTEGER NOT NULL,
+    value_sats INTEGER NOT NULL,
     PRIMARY KEY (height, cls)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS output_creation (
+    height             INTEGER NOT NULL,
+    cls                TEXT    NOT NULL,
+    outputs            INTEGER NOT NULL,
+    value_sats         INTEGER NOT NULL,
+    exposed_outputs    INTEGER NOT NULL,
+    exposed_value_sats INTEGER NOT NULL,
+    PRIMARY KEY (height, cls)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS exposure_totals (
+    cls        TEXT    NOT NULL,
+    exposed    INTEGER NOT NULL,
+    outputs    INTEGER NOT NULL,
+    value_sats INTEGER NOT NULL,
+    PRIMARY KEY (cls, exposed)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS exposure_flows (
+    height     INTEGER NOT NULL,
+    cause      TEXT    NOT NULL,
+    outputs    INTEGER NOT NULL,
+    value_sats INTEGER NOT NULL,
+    PRIMARY KEY (height, cause)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS exposure_snapshots (
+    period     TEXT    NOT NULL,
+    height     INTEGER NOT NULL,
+    cls        TEXT    NOT NULL,
+    exposed    INTEGER NOT NULL,
+    outputs    INTEGER NOT NULL,
+    value_sats INTEGER NOT NULL,
+    PRIMARY KEY (period, cls, exposed)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS revealed_key_hashes (
     key_hash     BLOB    PRIMARY KEY,
@@ -145,9 +201,9 @@ _INDEXES = (
     # Covering index: nonce grouping never reads the table itself.
     "CREATE INDEX IF NOT EXISTS idx_signatures_nonce "
     "ON signatures (nonce, key_id, s_tag, height, scheme)",
-    "CREATE INDEX IF NOT EXISTS idx_signatures_key ON signatures (key_id, height, tx_index)",
+    "CREATE INDEX IF NOT EXISTS idx_signatures_key "
+    "ON signatures (key_id, height, tx_index, scheme)",
     "CREATE INDEX IF NOT EXISTS idx_signatures_height ON signatures (height)",
-    "CREATE INDEX IF NOT EXISTS idx_outputs_key ON outputs (key)",
 )
 
 
@@ -192,6 +248,8 @@ def block_rows(height: int, block_hash: str, block_time: int, facts: TxFacts) ->
             flags |= FLAG_TRIVIAL_KEY
         if sig.scheme == "ecdsa" and sig.sighash not in STANDARD_ECDSA_SIGHASH:
             flags |= FLAG_NONSTANDARD_SIGHASH
+        if sig.nonce[:4] == b"\x00\x00\x00\x00":
+            flags |= FLAG_SHORT_NONCE
         rows.signatures.append(
             (
                 r.height,
@@ -216,11 +274,14 @@ def block_rows(height: int, block_hash: str, block_time: int, facts: TxFacts) ->
             o.cls.value,
             o.key,
             (OUTPUT_INVALID_KEY if o.invalid_key else 0)
-            | (OUTPUT_TRIVIAL_KEY if o.trivial_key else 0),
+            | (OUTPUT_TRIVIAL_KEY if o.trivial_key else 0)
+            | (OUTPUT_COINBASE if o.coinbase else 0),
         )
         for o in facts.outputs
     ]
-    rows.coverage = [(height, cls, n, signed) for cls, (n, signed) in facts.coverage.items()]
+    rows.coverage = [
+        (height, cls, n, signed, value) for cls, (n, signed, value) in facts.coverage.items()
+    ]
     rows.spends = list(facts.spends)
     rows.revealed_key_hashes = list(facts.revealed_key_hashes)
     rows.revealed_script_hashes = list(facts.revealed_script_hashes)
@@ -297,31 +358,143 @@ class Store:
         ).fetchone()
         return row[0] if row else None
 
+    def _is_revealed(self, c: sqlite3.Connection, cls: str, key: bytes | None) -> bool:
+        if key is None:
+            return False
+        if cls in KEY_HASH_CLASSES:
+            table, column = "revealed_key_hashes", "key_hash"
+        elif cls in SCRIPT_HASH_CLASSES:
+            table, column = "revealed_script_hashes", "script_hash"
+        else:
+            return False
+        row = c.execute(f"SELECT 1 FROM {table} WHERE {column} = ?", (key,)).fetchone()
+        return row is not None
+
+    def _snapshot_if_new_period(self, c: sqlite3.Connection, rows: BlockRows) -> None:
+        """Copy the exposure totals when a block opens a new calendar month.
+
+        The snapshot is labelled with the month that just ended and the
+        height of its last block, so the series reads as month-end values.
+        """
+        prev = c.execute(
+            "SELECT time FROM scanned_blocks WHERE height = ?", (rows.height - 1,)
+        ).fetchone()
+        if prev is None:
+            return
+        before, now = month_of(int(prev[0])), month_of(rows.time)
+        if before == now:
+            return
+        c.execute(
+            "INSERT OR REPLACE INTO exposure_snapshots "
+            "(period, height, cls, exposed, outputs, value_sats) "
+            "SELECT ?, ?, cls, exposed, outputs, value_sats FROM exposure_totals",
+            (before, rows.height - 1),
+        )
+
     def write_block(self, rows: BlockRows) -> None:
-        """Persist all rows of one block atomically."""
+        """Persist all rows of one block atomically, updating exposure incrementally.
+
+        Exposure is decided when an output is created (by design, or because
+        its key hash or script hash was revealed earlier), when a spend reveals
+        a hash that existing unspent outputs share, and when an exposed output
+        is spent. Totals per class and exposure state, per-block flows, and
+        month-end snapshots are kept up to date, so reports never rescan the
+        unspent output set to rebuild history.
+        """
+        totals: dict[tuple[str, int], list[int]] = {}
+        flows: dict[str, list[int]] = {}
+        created: dict[str, list[int]] = {}
+
+        def bump(table: dict[Any, list[int]], key: Any, size: int, *values: int) -> None:
+            entry = table.setdefault(key, [0] * size)
+            for i, v in enumerate(values):
+                entry[i] += v
+
         with self.transaction() as c:
+            self._snapshot_if_new_period(c, rows)
             c.executemany(
                 "INSERT INTO signatures (height, tx_index, vin, sig_index, input_type, scheme, "
                 "sighash, flags, nonce, s_tag, key_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows.signatures,
             )
+            for txid, n, height, value, cls, key, flags in rows.outputs:
+                exposed = 0
+                cause = ""
+                if not flags & OUTPUT_INVALID_KEY:
+                    if cls in INHERENT_CLASSES:
+                        exposed, cause = 1, "created_by_design"
+                    elif self._is_revealed(c, cls, key):
+                        exposed, cause = 1, "created_reused"
+                cur = c.execute(
+                    "INSERT OR IGNORE INTO outputs "
+                    "(txid, n, height, value_sats, cls, key, flags, exposed) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (txid, n, height, value, cls, key, flags, exposed),
+                )
+                if cur.rowcount != 1:
+                    continue  # duplicate outpoint (BIP30): the first one stays
+                bump(created, cls, 4, 1, value, exposed, value * exposed)
+                bump(totals, (cls, exposed), 2, 1, value)
+                if exposed:
+                    bump(flows, cause, 2, 1, value)
+            for txid, n in rows.spends:
+                gone = c.execute(
+                    "DELETE FROM outputs WHERE txid = ? AND n = ? "
+                    "RETURNING cls, value_sats, exposed",
+                    (txid, n),
+                ).fetchone()
+                if gone is None:
+                    continue
+                cls, value, exposed = gone
+                bump(totals, (cls, exposed), 2, -1, -value)
+                if exposed:
+                    bump(flows, "spent_exposed", 2, 1, value)
+            for table, column, classes, hashes in (
+                ("revealed_key_hashes", "key_hash", KEY_HASH_CLASSES, rows.revealed_key_hashes),
+                (
+                    "revealed_script_hashes",
+                    "script_hash",
+                    SCRIPT_HASH_CLASSES,
+                    rows.revealed_script_hashes,
+                ),
+            ):
+                placeholders = ", ".join("?" for _ in classes)
+                for h in dict.fromkeys(hashes):
+                    cur = c.execute(
+                        f"INSERT OR IGNORE INTO {table} ({column}, first_height) VALUES (?, ?)",
+                        (h, rows.height),
+                    )
+                    if cur.rowcount != 1:
+                        continue
+                    for cls, value in c.execute(
+                        "UPDATE outputs SET exposed = 1 WHERE key = ? AND exposed = 0 "
+                        f"AND (flags & 1) = 0 AND cls IN ({placeholders}) "
+                        "RETURNING cls, value_sats",
+                        (h, *classes),
+                    ).fetchall():
+                        bump(totals, (cls, 0), 2, -1, -value)
+                        bump(totals, (cls, 1), 2, 1, value)
+                        bump(flows, "revealed", 2, 1, value)
             c.executemany(
-                "INSERT OR IGNORE INTO outputs (txid, n, height, value_sats, cls, key, flags) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                rows.outputs,
+                "INSERT INTO exposure_totals (cls, exposed, outputs, value_sats) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT (cls, exposed) DO UPDATE SET "
+                "outputs = outputs + excluded.outputs, "
+                "value_sats = value_sats + excluded.value_sats",
+                [(cls, exp, n, v) for (cls, exp), (n, v) in totals.items()],
             )
-            c.executemany("DELETE FROM outputs WHERE txid = ? AND n = ?", rows.spends)
             c.executemany(
-                "INSERT OR IGNORE INTO revealed_key_hashes (key_hash, first_height) VALUES (?, ?)",
-                [(h, rows.height) for h in rows.revealed_key_hashes],
+                "INSERT INTO exposure_flows (height, cause, outputs, value_sats) "
+                "VALUES (?, ?, ?, ?)",
+                [(rows.height, cause, n, v) for cause, (n, v) in flows.items()],
             )
             c.executemany(
-                "INSERT OR IGNORE INTO revealed_script_hashes (script_hash, first_height) "
-                "VALUES (?, ?)",
-                [(h, rows.height) for h in rows.revealed_script_hashes],
+                "INSERT INTO output_creation (height, cls, outputs, value_sats, exposed_outputs, "
+                "exposed_value_sats) VALUES (?, ?, ?, ?, ?, ?)",
+                [(rows.height, cls, *vals) for cls, vals in created.items()],
             )
             c.executemany(
-                "INSERT INTO input_coverage (height, cls, inputs, signed) VALUES (?, ?, ?, ?)",
+                "INSERT INTO input_coverage (height, cls, inputs, signed, value_sats) "
+                "VALUES (?, ?, ?, ?, ?)",
                 rows.coverage,
             )
             c.execute(

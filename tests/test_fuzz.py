@@ -82,8 +82,8 @@ def test_extraction_never_raises_on_arbitrary_scripts(tx):
     facts = extract_transaction(tx, 100)
     rows = block_rows(100, "00" * 32, 1_700_000_000, facts)
     assert facts.inputs == len(tx["vin"])
-    assert sum(n for n, _ in facts.coverage.values()) == facts.inputs
-    assert all(signed <= n for n, signed in facts.coverage.values())
+    assert sum(c[0] for c in facts.coverage.values()) == facts.inputs
+    assert all(c[1] <= c[0] for c in facts.coverage.values())
     assert len(rows.signatures) == len(facts.signatures)
 
 

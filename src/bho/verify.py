@@ -20,7 +20,7 @@ from typing import Any
 
 from .extract import btc_to_sats
 from .rpc import NodeApi, RpcError
-from .rules import issued_supply_sats
+from .rules import EXPOSED_SQL, RECOMPUTED_EXPOSED_SQL, issued_supply_sats
 from .store import Store
 
 PASS, FAIL, INFO, SKIP = "pass", "fail", "info", "skip"
@@ -100,6 +100,36 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
             "input_totals_consistent",
             PASS if block_inputs == coverage_inputs else FAIL,
             f"block totals {block_inputs:,}, coverage table {coverage_inputs:,}",
+        )
+    )
+
+    flag = store.conn.execute(
+        f"SELECT COUNT(*), COALESCE(SUM(value_sats), 0) FROM outputs o WHERE {EXPOSED_SQL}"
+    ).fetchone()
+    recomputed = store.conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(value_sats), 0) FROM outputs o "
+        f"WHERE {RECOMPUTED_EXPOSED_SQL}"
+    ).fetchone()
+    checks.append(
+        _check(
+            "exposure_incremental_matches_recomputed",
+            PASS if tuple(flag) == tuple(recomputed) else FAIL,
+            f"incremental {flag[0]:,} outputs and {flag[1]:,} sats; recomputed "
+            f"{recomputed[0]:,} outputs and {recomputed[1]:,} sats",
+        )
+    )
+    table = store.conn.execute(
+        "SELECT COALESCE(SUM(outputs), 0), COALESCE(SUM(value_sats), 0) FROM exposure_totals"
+    ).fetchone()
+    actual = store.conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(value_sats), 0) FROM outputs"
+    ).fetchone()
+    checks.append(
+        _check(
+            "exposure_totals_consistent",
+            PASS if tuple(table) == tuple(actual) else FAIL,
+            f"running totals {table[0]:,} outputs and {table[1]:,} sats; unspent table "
+            f"{actual[0]:,} outputs and {actual[1]:,} sats",
         )
     )
 

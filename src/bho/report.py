@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import __version__
+from .quantum import quantum_statistics
 from .rules import classify_nonces, evaluate
 from .stats import SIGNATURE_METRICS, compute_statistics
 from .store import SCHEMA_VERSION, Store
 
-REPORT_SCHEMA_VERSION = "4"
+REPORT_SCHEMA_VERSION = "5"
 
 
 def build_report(
@@ -23,6 +24,7 @@ def build_report(
     nonces = classify_nonces(store.conn)
     rules = evaluate(store.conn, evidence=evidence, max_evidence=max_evidence, nonces=nonces)
     statistics = compute_statistics(store.conn, nonces)
+    quantum = quantum_statistics(store.conn, statistics["yearly"])
     caveats = []
     if coverage["gaps"]:
         caveats.append("The scanned range has gaps; all figures are incomplete.")
@@ -42,6 +44,7 @@ def build_report(
         "evidence_locators": "height:tx_index:vin",
         "caveats": caveats,
         "statistics": statistics,
+        "quantum": quantum,
         "rules": rules,
     }
 
@@ -118,6 +121,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += _rule_summary(report)
     lines += _nonce_sections(report)
     lines += _quantum_section(_rule(report, "KH-QX-001")["result"])
+    lines += _readiness_section(report["quantum"])
     lines += _yearly_table(stats["yearly"])
     lines += _yearly_types(stats["yearly"])
     return "\n".join(lines)
@@ -327,6 +331,150 @@ def _quantum_section(qx: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _readiness_section(q: dict[str, Any]) -> list[str]:
+    lines = [
+        "## Quantum readiness",
+        "",
+        "How exposure formed and changed over time, what creates it today, how concentrated "
+        "it is, and how much block space a migration would need. Definitions are in "
+        "`docs/quantum-analysis.md`.",
+        "",
+        "### Exposure over time",
+        "",
+        "Year-end values (the last point is the last scanned block). Monthly values are in "
+        "the JSON report.",
+        "",
+        "| Year | By design | By reuse | Exposed total | Hash protected |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for p in q["history"]["yearly"]:
+        lines.append(
+            f"| {p['period']} | {_btc(p['inherent_value_sats'])} | "
+            f"{_btc(p['revealed_value_sats'])} | {_btc(p['exposed_value_sats'])} | "
+            f"{_btc(p['hash_protected_value_sats'])} |"
+        )
+    lines += [
+        "",
+        "### What makes value exposed",
+        "",
+        "Value that became exposed per year, by cause, and exposed value that was spent.",
+        "",
+        "| Year | Created by design | Sent to a revealed key | Revealed by a spend | "
+        "Exposed and spent | Net change |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for f in q["flows"]["yearly"]:
+        lines.append(
+            f"| {f['period']} | {_btc(f['created_by_design_value_sats'])} | "
+            f"{_btc(f['created_reused_value_sats'])} | {_btc(f['revealed_value_sats'])} | "
+            f"{_btc(f['spent_exposed_value_sats'])} | {_btc(f['net_change_value_sats'])} |"
+        )
+    lines += [
+        "",
+        "### New outputs",
+        "",
+        "Share of newly created value per year that is exposed from the start: by design "
+        "(P2PK, bare multisig, Taproot) or because it goes to a key or script hash already "
+        "revealed (share of new hash protected value). Value in flight is the value spent "
+        "from hash protected outputs, whose keys appear only at broadcast and are open to a "
+        "short-range attack until confirmation.",
+        "",
+        "| Year | New value | Exposed by design | Sent to revealed hashes | Taproot share | "
+        "Value in flight per block |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    flight = {r["period"]: r for r in q["value_in_flight"]["yearly"]}
+    for r in q["new_outputs"]["yearly"]:
+        per_block = flight.get(r["period"], {}).get("value_sats_per_block")
+        lines.append(
+            f"| {r['period']} | {_btc(r['new_value_sats'])} | "
+            f"{_pct(r['exposed_by_design_share'], 2)} | "
+            f"{_pct(r['reused_at_creation_share_of_hashed'], 2)} | "
+            f"{_pct(r['taproot_share'], 2)} | "
+            f"{_btc(per_block) if per_block is not None else 'n/a'} |"
+        )
+    if q["taproot_spend_paths"]:
+        lines += [
+            "",
+            "Taproot spends by path (BIP-360 P2MR keeps only the script path):",
+            "",
+            "| Year | Key path | Script path | Key path share |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+        for t in q["taproot_spend_paths"]:
+            lines.append(
+                f"| {t['period']} | {t['key_path_signatures']:,} | "
+                f"{t['script_path_signatures']:,} | {_pct(t['key_path_share'], 2)} |"
+            )
+    conc = q["concentration"]
+    needed = conc["units_holding_share_of_exposed_value"]
+    lines += [
+        "",
+        "### Concentration of exposed value",
+        "",
+        f"Exposed value is held by {conc['units']:,} locking keys or scripts. Half of it sits "
+        f"behind {needed['50%'] or 0:,} of them, 90% behind {needed['90%'] or 0:,}, and 99% "
+        f"behind {needed['99%'] or 0:,}: the number of keys an attacker would need to break "
+        "for each share. No key is identified.",
+        "",
+        "| Exposed value per key or script | Units | Value |",
+        "| --- | ---: | ---: |",
+    ]
+    for b in conc["by_value_per_unit"]:
+        lines.append(f"| {b['bucket']} | {b['units']:,} | {_btc(b['value_sats'])} |")
+    early = q["early_coinbase_p2pk"]
+    lines += [
+        "",
+        f"_{conc['note']}_",
+        "",
+        "### Early mining outputs and long dormant value",
+        "",
+        f"Unspent P2PK coinbase outputs created before 2011: {early['outputs']:,} outputs, "
+        f"{_btc(early['value_sats'])}, all with visible keys. Under a legacy signature sunset "
+        "(BIP-361), long dormant value is the part least likely to migrate:",
+        "",
+        "| Unspent for | Outputs | Value | Of which exposed |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for a in q["whole_set_dormancy"]:
+        lines.append(
+            f"| {a['unspent_for']} | {a['outputs']:,} | {_btc(a['value_sats'])} | "
+            f"{_btc(a['exposed_value_sats'])} |"
+        )
+    mig = q["migration"]
+    lines += [
+        "",
+        "### Migration capacity model",
+        "",
+        "Days of block space needed to move outputs into post-quantum outputs, one output per "
+        "transaction, at three shares of block space.",
+        "",
+        "| Set | Outputs | Count | Value | 100% of blocks | 25% | 10% |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for sc in mig["scenarios"]:
+        d = sc["days_of_blocks"]
+        lines.append(
+            f"| {sc['set']} | {sc['threshold']} | {sc['outputs']:,} | {_btc(sc['value_sats'])} | "
+            f"{d['100%']:,} days | {d['25%']:,} days | {d['10%']:,} days |"
+        )
+    lines += [
+        "",
+        "Cost of spending a post-quantum output afterwards (one input, two outputs):",
+        "",
+        "| Scheme | Public key | Signature | Input vbytes | Transactions per block | "
+        "Throughput vs today |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for c in mig["post_quantum_spend_cost"]:
+        lines.append(
+            f"| {c['scheme']} | {c['public_key_bytes']:,} B | {c['signature_bytes']:,} B | "
+            f"{c['input_vbytes']:,} | {c['transactions_per_block']:,} | "
+            f"{_pct(c['throughput_vs_today'], 1)} |"
+        )
+    return [*lines, "", f"_{mig['assumptions']['note']}_", ""]
+
+
 def _yearly_table(yearly: list[dict[str, Any]]) -> list[str]:
     lines = [
         "## Yearly series",
@@ -382,7 +530,55 @@ def csv_columns() -> tuple[str, ...]:
         *(f"type_{t}" for t in INPUT_TYPES),
         "exposed_unspent_outputs_created",
         "exposed_unspent_value_sats_created",
+        *QUANTUM_CSV_COLUMNS,
     )
+
+
+# (column, quantum section, key); values are taken at the matching period
+QUANTUM_CSV_COLUMNS: tuple[str, ...] = (
+    "q_inherent_value_sats",
+    "q_revealed_value_sats",
+    "q_exposed_value_sats",
+    "q_hash_protected_value_sats",
+    "q_created_by_design_value_sats",
+    "q_created_reused_value_sats",
+    "q_revealed_by_spend_value_sats",
+    "q_spent_exposed_value_sats",
+    "q_net_change_value_sats",
+    "q_new_value_sats",
+    "q_exposed_by_design_share",
+    "q_reused_at_creation_share_of_hashed",
+    "q_taproot_share",
+    "q_value_in_flight_sats",
+)
+_QUANTUM_SOURCES: tuple[tuple[str, str], ...] = (
+    ("history", "inherent_value_sats"),
+    ("history", "revealed_value_sats"),
+    ("history", "exposed_value_sats"),
+    ("history", "hash_protected_value_sats"),
+    ("flows", "created_by_design_value_sats"),
+    ("flows", "created_reused_value_sats"),
+    ("flows", "revealed_value_sats"),
+    ("flows", "spent_exposed_value_sats"),
+    ("flows", "net_change_value_sats"),
+    ("new_outputs", "new_value_sats"),
+    ("new_outputs", "exposed_by_design_share"),
+    ("new_outputs", "reused_at_creation_share_of_hashed"),
+    ("new_outputs", "taproot_share"),
+    ("value_in_flight", "value_sats"),
+)
+
+
+def _quantum_cells(report: dict[str, Any], series: str, period: str) -> list[Any]:
+    quantum = report.get("quantum")
+    if not quantum:
+        return [""] * len(QUANTUM_CSV_COLUMNS)
+    cells: list[Any] = []
+    for section, key in _QUANTUM_SOURCES:
+        rows = {r["period"]: r for r in quantum[section][series]}
+        value = rows.get(period, {}).get(key)
+        cells.append("" if value is None else value)
+    return cells
 
 
 def render_csv(report: dict[str, Any], period: str = "year") -> str:
@@ -392,7 +588,8 @@ def render_csv(report: dict[str, Any], period: str = "year") -> str:
 
     from .store import INPUT_TYPES
 
-    series = report["statistics"]["yearly" if period == "year" else "monthly"]
+    name = "yearly" if period == "year" else "monthly"
+    series = report["statistics"][name]
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(csv_columns())
@@ -412,6 +609,7 @@ def render_csv(report: dict[str, Any], period: str = "year") -> str:
                 *(y["by_input_type"].get(t, 0) for t in INPUT_TYPES),
                 y["exposed_unspent_outputs_created"],
                 y["exposed_unspent_value_sats_created"],
+                *_quantum_cells(report, name, y["period"]),
             ]
         )
     return buffer.getvalue()

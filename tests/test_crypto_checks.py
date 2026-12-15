@@ -130,7 +130,7 @@ def test_coverage_counts_unsigned_inputs():
         [],
     )
     facts = extract_transaction(t, 1)
-    assert facts.coverage == {"p2sh": [1, 0], "p2pkh": [1, 1]}
+    assert facts.coverage == {"p2sh": [1, 0, 10_000_000], "p2pkh": [1, 1, 10_000_000]}
 
 
 def test_issued_supply_schedule():

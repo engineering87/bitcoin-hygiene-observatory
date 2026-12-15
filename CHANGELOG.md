@@ -28,7 +28,9 @@ All notable changes to this project are documented in this file. The format foll
 - Detailed quantum exposure: mechanism, value ranges, creation year, distinct keys, hash protected value, and share of issued supply.
 - Script classification and ECDSA (strict and lax DER) and BIP340 signature parsing.
 - Signature extraction for P2PK, P2PKH, P2WPKH, P2SH, P2SH-P2WPKH, P2WSH, bare multisig, and Taproot key and script paths.
-- Rule catalog with fifteen rules covering nonce reuse, signature practices, key practices, and exposed unspent value.
+- Quantum readiness statistics: exposure history at every month and year end, exposure flows by cause, exposure of newly created value, value in flight, Taproot key path share, concentration of exposed value, early coinbase P2PK outputs, whole-set dormancy, and a migration capacity model with post-quantum spend costs. Exposure is tracked incrementally during the scan and cross-checked by `bho verify`.
+- Rules KH-NR-005 (short nonce commitment) and KH-KEY-005 (key used with both ECDSA and Schnorr); keys are compared by x coordinate across encodings.
+- Rule catalog with seventeen rules covering nonce reuse, signature practices, key practices, and exposed unspent value.
 - Population statistics with denominators, rates, rates per million, and a yearly series.
 - JSON, Markdown, and CSV reports with redacted evidence by default.
 
