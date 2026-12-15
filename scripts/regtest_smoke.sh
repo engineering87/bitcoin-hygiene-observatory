@@ -76,6 +76,13 @@ bho report --db "$DB" --format markdown --output "$WORK/report.md"
 bho report --db "$DB" --format json --evidence full --resolve-txids \
   --rpc-url "http://127.0.0.1:$PORT" --rpc-cookie "$COOKIE" --output "$WORK/full.json"
 
+echo "running bho export, check_results, site, and diff"
+bho export --db "$DB" --out "$WORK/results/regtest-smoke" --node-info \
+  --rpc-url "http://127.0.0.1:$PORT" --rpc-cookie "$COOKIE"
+python3 "$(dirname "$0")/check_results.py" "$WORK/results"
+bho site --results "$WORK/results" --out "$WORK/site"
+bho diff "$REPORT" "$WORK/results/regtest-smoke/report.json" --output "$WORK/diff.md"
+
 python3 - "$REPORT" <<'PY'
 import json
 import sys
@@ -106,8 +113,10 @@ for rule_id in (
     "KH-SIG-002",
     "KH-SIG-004",
     "KH-SIG-006",
+    "KH-NR-005",
     "KH-KEY-003",
     "KH-KEY-004",
+    "KH-KEY-005",
 ):
     if rules[rule_id]["findings"]:
         problems.append(f"unexpected finding for {rule_id} in a fresh Bitcoin Core wallet")
@@ -115,6 +124,28 @@ exposure = rules["KH-QX-001"]["result"]["exposed_unspent_by_class"]
 for cls in ("p2pkh", "p2sh", "p2wpkh", "p2tr"):
     if cls not in exposure:
         problems.append(f"no exposed {cls} outputs counted after key reuse")
+# Quantum readiness must agree with the exposure rule, which is computed
+# independently from the revealed hash tables.
+quantum = report["quantum"]
+total = rules["KH-QX-001"]["result"]["exposed_unspent_total"]
+last = quantum["history"]["monthly"][-1]
+if last["exposed_value_sats"] != total["value_sats"]:
+    problems.append(
+        f"exposure history ends at {last['exposed_value_sats']}, rule says {total['value_sats']}"
+    )
+net = sum(f["net_change_value_sats"] for f in quantum["flows"]["monthly"])
+if net != total["value_sats"]:
+    problems.append(f"exposure flows sum to {net}, rule says {total['value_sats']}")
+if not any(r["value_sats"] for r in quantum["value_in_flight"]["monthly"]):
+    problems.append("no value in flight from hash protected outputs")
+if not any(r["taproot_share"] for r in quantum["new_outputs"]["monthly"]):
+    problems.append("no new Taproot value counted")
+exposed_all = next(
+    s for s in quantum["migration"]["scenarios"]
+    if s["set"] == "exposed" and s["threshold"] == "all outputs"
+)
+if exposed_all["outputs"] != total["outputs"]:
+    problems.append("migration model and exposure rule count different exposed outputs")
 print(json.dumps({"input_types": types, "exposed": exposure, "low_r": low_r}, indent=2))
 if problems:
     print("SMOKE TEST FAILED:")

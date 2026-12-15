@@ -47,10 +47,25 @@ def test_parallel_scan_matches_sequential(tmp_path):
 def test_rows_identical_between_modes(tmp_path):
     _scan(tmp_path / "a.sqlite", node_for_chain(), 1)
     _scan(tmp_path / "b.sqlite", node_for_chain(), 2)
-    q = "SELECT * FROM signatures ORDER BY height, tx_index, vin, sig_index"
-    a = sqlite3.connect(tmp_path / "a.sqlite").execute(q).fetchall()
-    b = sqlite3.connect(tmp_path / "b.sqlite").execute(q).fetchall()
-    assert a == b and len(a) == 7
+    from contextlib import closing
+
+    def dump(name):
+        with closing(sqlite3.connect(tmp_path / name)) as conn:
+            tables = [
+                t
+                for (t,) in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+                )
+            ]
+            return {
+                t: sorted(map(repr, conn.execute(f"SELECT * FROM {t}").fetchall()))
+                for t in tables
+                if t != "meta"
+            }
+
+    a, b = dump("a.sqlite"), dump("b.sqlite")
+    assert a == b
+    assert len(a["signatures"]) == 7 and a["exposure_totals"] and a["output_creation"]
 
 
 def test_pruned_and_syncing_nodes_are_rejected(tmp_path):
@@ -158,6 +173,7 @@ def test_rpc_retries_transient_failures():
         assert _Flaky.calls == 3
     finally:
         httpd.shutdown()
+        httpd.server_close()
 
 
 def test_rpc_gives_up_on_unreachable_node():
@@ -187,12 +203,17 @@ class _CoreLike(BaseHTTPRequestHandler):
             self.end_headers()
             return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        result = type(self).node.call(body["method"], *body["params"])
+        status, error, result = 200, None, None
+        try:
+            result = type(self).node.call(body["method"], *body["params"])
+        except RpcError as exc:
+            # Bitcoin Core answers RPC errors with HTTP 500 and a JSON body.
+            status, error = 500, {"code": -1, "message": str(exc)}
         raw = json.dumps(
-            {"result": result, "error": None, "id": body["id"]},
+            {"result": result, "error": error, "id": body["id"]},
             default=lambda d: float(d),
         ).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -222,6 +243,7 @@ def test_cli_end_to_end_over_http(tmp_path, capsys):
         assert main(["report", "--db", db, "--format", "csv"]) == 0
     finally:
         httpd.shutdown()
+        httpd.server_close()
     report = json.loads(out.read_text())
     nr1 = next(r for r in report["rules"] if r["id"] == "KH-NR-001")
     assert nr1["findings"] == 1
@@ -249,6 +271,7 @@ def test_cli_reports_wrong_credentials(tmp_path, capsys):
         )
     finally:
         httpd.shutdown()
+        httpd.server_close()
     assert code == 2
     assert "401" in capsys.readouterr().err
 
@@ -467,3 +490,69 @@ def test_verify_matches_core_genesis_handling(tmp_path):
     assert result["status"] == "pass", by_name
     assert tracked == (2, 10_000_000_000)
     assert node.utxo_stats(2)["txouts"] == 2
+
+
+def test_cli_verify_export_site_and_diff_over_http(tmp_path, capsys):
+    """Every command against a node that answers like Bitcoin Core, without coinstatsindex."""
+    import importlib.util
+    import time
+    from http.server import ThreadingHTTPServer
+
+    _CoreLike.node = node_for_chain()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _CoreLike)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    cookie = tmp_path / ".cookie"
+    cookie.write_text("__cookie__:secret")
+    db = str(tmp_path / "census.sqlite")
+    rpc = ["--rpc-url", f"http://127.0.0.1:{httpd.server_port}", "--rpc-cookie", str(cookie)]
+    results = tmp_path / "results"
+    started = time.monotonic()
+    try:
+        assert main(["scan", "--db", db, *rpc, "--min-confirmations", "1"]) == 0
+        capsys.readouterr()
+        assert main(["verify", "--db", db, *rpc, "--json"]) == 0
+        checks = json.loads(capsys.readouterr().out)
+        assert checks["status"] == "pass"
+        names = {c["check"] for c in checks["checks"]}
+        assert {"exposure_incremental_matches_recomputed", "exposure_totals_consistent"} <= names
+        bundle = results / "regtest-run"
+        assert main(["export", "--db", db, "--out", str(bundle), "--node-info", *rpc]) == 0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    # A refused height query must fall back at once, not be retried as a network fault.
+    assert time.monotonic() - started < 30
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    assert manifest["verification"]["status"] == "pass"
+    assert manifest["node"]["chain"] == "regtest"
+    report = json.loads((bundle / "report.json").read_text())
+    assert report["report_schema_version"] == "5" and "quantum" in report
+
+    spec = importlib.util.spec_from_file_location(
+        "check_results", Path(__file__).parent.parent / "scripts" / "check_results.py"
+    )
+    assert spec and spec.loader
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    assert checker.main(["check_results", str(results)]) == 0
+
+    site = tmp_path / "site"
+    assert main(["site", "--results", str(results), "--out", str(site)]) == 0
+    assert "Quantum readiness" in (site / "regtest-run" / "index.html").read_text()
+    out = tmp_path / "diff.md"
+    report_json = str(bundle / "report.json")
+    assert main(["diff", report_json, report_json, "--output", str(out)]) == 0
+    assert out.read_text()
+    assert main(["status", "--db", db]) == 0
+    assert main(["rules"]) == 0
+    listed = capsys.readouterr().out
+    assert "KH-NR-005" in listed and "KH-KEY-005" in listed
+
+
+def test_old_sqlite_is_rejected():
+    from bho.store import check_sqlite_version
+
+    with pytest.raises(RuntimeError, match=r"3\.35\.0 or later"):
+        check_sqlite_version("3.31.1")
+    check_sqlite_version("3.35.0")
+    check_sqlite_version("3.53.1")

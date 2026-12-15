@@ -288,10 +288,26 @@ def block_rows(height: int, block_hash: str, block_time: int, facts: TxFacts) ->
     return rows
 
 
+# DELETE ... RETURNING and UPDATE ... RETURNING need SQLite 3.35 (March 2021).
+MIN_SQLITE = (3, 35, 0)
+
+
+def check_sqlite_version(version: str = sqlite3.sqlite_version) -> None:
+    """Fail early, with a clear message, on SQLite libraries that are too old."""
+    found = tuple(int(part) for part in version.split(".")[:3])
+    if found < MIN_SQLITE:
+        need = ".".join(map(str, MIN_SQLITE))
+        raise RuntimeError(
+            f"SQLite {version} is too old; bho needs SQLite {need} or later "
+            "(use a newer Python build or the container image)"
+        )
+
+
 class Store:
     """Thin wrapper around a SQLite database file."""
 
     def __init__(self, path: str | Path, cache_mb: int = 256):
+        check_sqlite_version()
         self.path = str(path)
         # Index builds and large GROUP BY queries spill to temporary files.
         # Keep them next to the database (usually the large disk) rather than

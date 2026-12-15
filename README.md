@@ -63,7 +63,7 @@ The Observatory answers these questions with open code, a public rule catalog, a
 
 ## Quick start
 
-Requirements: Python 3.10 or later and a fully synced, unpruned Bitcoin Core node, version 25.0 or later. `txindex` is not required.
+Requirements: Python 3.10 or later with SQLite 3.35 or later (any current Python build), and a fully synced, unpruned Bitcoin Core node, version 25.0 or later. `txindex` is not required.
 
 ```bash
 pip install .
