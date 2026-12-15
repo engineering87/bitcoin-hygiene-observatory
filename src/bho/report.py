@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from . import __version__
+from . import __version__, security
 from .quantum import quantum_statistics
 from .rules import classify_nonces, evaluate
 from .stats import SIGNATURE_METRICS, compute_statistics
 from .store import SCHEMA_VERSION, Store
 
-REPORT_SCHEMA_VERSION = "5"
+REPORT_SCHEMA_VERSION = "6"
 
 
 def build_report(
@@ -22,9 +22,21 @@ def build_report(
         store.ensure_indexes()
     coverage = store.coverage()
     nonces = classify_nonces(store.conn)
-    rules = evaluate(store.conn, evidence=evidence, max_evidence=max_evidence, nonces=nonces)
+    usage = security.key_usage(store.conn)
+    at_risk = security.value_at_risk(store.conn, nonces)
+    rules = evaluate(
+        store.conn,
+        evidence=evidence,
+        max_evidence=max_evidence,
+        nonces=nonces,
+        usage=usage,
+        at_risk=at_risk,
+    )
     statistics = compute_statistics(store.conn, nonces)
+    statistics["key_usage"] = usage
+    statistics["value_at_risk"] = at_risk
     quantum = quantum_statistics(store.conn, statistics["yearly"])
+    quantum["exposure_age"] = security.exposure_age(store.conn)
     caveats = []
     if coverage["gaps"]:
         caveats.append("The scanned range has gaps; all figures are incomplete.")
@@ -92,6 +104,24 @@ def _pct(ratio: float | None, digits: int = 4) -> str:
     return "n/a" if ratio is None else f"{ratio * 100:.{digits}f}%"
 
 
+def _duration(days: float) -> str:
+    """Days with precision that stays readable from minutes to years."""
+    if days >= 10:
+        return f"{days:,.0f} days"
+    if days >= 1:
+        return f"{days:.1f} days"
+    hours = days * 24
+    if hours >= 1:
+        return f"{hours:.1f} hours"
+    return f"{hours * 60:.1f} minutes"
+
+
+def _utc(timestamp: int | None) -> str:
+    if timestamp is None:
+        return "n/a"
+    return datetime.fromtimestamp(int(timestamp), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
 def _rule(report: dict[str, Any], rule_id: str) -> dict[str, Any]:
     return next(r for r in report["rules"] if r["id"] == rule_id)
 
@@ -107,8 +137,16 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Chain: {report['chain']}",
         f"- Heights: {cov['from_height']} to {cov['to_height']} ({cov['blocks_scanned']} blocks)",
         f"- Last block hash: `{cov['to_block_hash']}`",
+        f"- Chain state as of: {_utc(stats['population']['last_block_time'])} "
+        f"(first block: {_utc(stats['population']['first_block_time'])})",
         f"- Evidence mode: {report['evidence_mode']}",
         f"- Generated: {report['generated_at']}",
+        "",
+        "Every figure is an exact count over every block in the range: a census, not a "
+        "sample. The one exception is the migration capacity model, an estimate with stated "
+        "assumptions. Rates are shares of the stated denominator. Values are in "
+        "BTC with all eight decimals. Aggregates never identify a key, address, or "
+        "transaction.",
         "",
     ]
     if report["caveats"]:
@@ -120,9 +158,12 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += _distribution("Signatures by sighash type", stats["signatures_by_sighash"])
     lines += _rule_summary(report)
     lines += _nonce_sections(report)
+    lines += _risk_section(stats["value_at_risk"])
+    lines += _usage_section(stats["key_usage"])
     lines += _quantum_section(_rule(report, "KH-QX-001")["result"])
     lines += _readiness_section(report["quantum"])
     lines += _yearly_table(stats["yearly"])
+    lines += _yearly_rates(stats["yearly"])
     lines += _yearly_types(stats["yearly"])
     return "\n".join(lines)
 
@@ -135,29 +176,98 @@ def _key_figures(report: dict[str, Any]) -> list[str]:
     qx = _rule(report, "KH-QX-001")["result"]
     known = _rule(report, "KH-NR-004")["result"]
     burned = _rule(report, "KH-KEY-004")["result"]["total"]
+    usage = stats["key_usage"]
+    risk = stats["value_at_risk"]["total"]
+    mech = qx["exposed_by_mechanism"]
     return [
         "## Key figures",
         "",
         "| Measure | Value |",
         "| --- | ---: |",
+        "| **Scope** | |",
         f"| Blocks examined | {pop['blocks']:,} |",
         f"| Transactions | {pop['transactions']:,} |",
         f"| Inputs (excluding coinbase) | {pop['inputs']:,} |",
+        "| **Signatures** | |",
         f"| Signatures extracted | {sig['signatures']:,} |",
         f"| Inputs with an extracted signature | "
         f"{_pct(stats['extraction_coverage']['share_with_signature'], 2)} |",
         f"| Schnorr share of signatures | {_pct(sig['schnorr_share'], 2)} |",
         f"| Signatures with attributed key | {_pct(sig['attributed_share'], 2)} |",
+        f"| Low-R share of ECDSA signatures | {_pct(sig['metrics']['low_r']['rate'], 2)} |",
+        "| **Keys** | |",
         f"| Distinct attributed keys | {pop['distinct_attributed_keys']:,} |",
+        f"| Keys reused across transactions | {usage['reused_keys']:,} "
+        f"({_pct(usage['reused_share_of_keys'], 2)}) |",
+        f"| Signatures made by reused keys | {_pct(usage['signatures_by_reused_keys_share'], 2)} |",
         f"| Repeated nonce groups (KH-NR-001 to 003) | {nr['flagged_groups']:,} |",
         f"| Keys in repeated nonce groups | {nr['keys_in_flagged_groups']:,} "
-        f"({_pct(nr['share_of_attributed_keys'], 4)}) |",
+        f"({_pct(nr['share_of_attributed_keys'], 2)}) |",
         f"| Signatures with a publicly known nonce | {known['signatures']:,} |",
-        f"| Quantum exposed unspent value | {_btc(qx['exposed_unspent_total']['value_sats'])} |",
+        f"| Keys with a publicly computable private key | {risk['keys']:,} |",
+        f"| Unspent value on those keys | {_btc(risk['unspent_value_sats'])} "
+        f"({risk['unspent_outputs']:,} outputs) |",
+        "| **Quantum exposure** | |",
+        f"| Exposed unspent value | {_btc(qx['exposed_unspent_total']['value_sats'])} |",
+        f"| Of which exposed by design | {_btc(mech['inherent']['value_sats'])} |",
+        f"| Of which exposed by reuse | {_btc(mech['revealed_by_spend']['value_sats'])} |",
         f"| Exposed share of issued supply | {_pct(qx['exposed_share_of_issued_supply'], 2)} |",
+        f"| Exposed share of tracked unspent value | "
+        f"{_pct(qx['exposed_share_of_tracked_value'], 2)} |",
         f"| Burned to invalid keys | {_btc(burned['value_sats'])} |",
         "",
     ]
+
+
+def _risk_section(risk: dict[str, Any]) -> list[str]:
+    total = risk["total"]
+    lines = [
+        "## Compromised keys and value at risk",
+        "",
+        "Keys whose private key anyone can compute from public data, and the unspent value "
+        "still locked to them. Funds there can be taken by anyone who runs the computation.",
+        "",
+        "| Cause | Keys | Unspent outputs | Unspent value |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for source in risk["by_source"].values():
+        lines.append(
+            f"| {source['definition']} | {source['keys']:,} | {source['unspent_outputs']:,} | "
+            f"{_btc(source['unspent_value_sats'])} |"
+        )
+    lines += [
+        f"| Any of these (each key once) | {total['keys']:,} | {total['unspent_outputs']:,} | "
+        f"{_btc(total['unspent_value_sats'])} |",
+        "",
+    ]
+    if total["by_class"]:
+        lines += ["| Output class | Outputs | Value |", "| --- | ---: | ---: |"]
+        for cls, c in total["by_class"].items():
+            lines.append(f"| {cls} | {c['outputs']:,} | {_btc(c['value_sats'])} |")
+        lines.append("")
+    return [*lines, f"_{risk['note']}_", ""]
+
+
+def _usage_section(usage: dict[str, Any]) -> list[str]:
+    lines = [
+        "## Key usage",
+        "",
+        f"{usage['attributed_keys']:,} attributed keys made "
+        f"{usage['attributed_signatures']:,} signatures. "
+        f"{usage['single_use_keys']:,} keys signed in a single transaction; "
+        f"{usage['reused_keys']:,} ({_pct(usage['reused_share_of_keys'], 2)}) signed in two "
+        f"or more and made {_pct(usage['signatures_by_reused_keys_share'], 2)} of the "
+        f"signatures. {usage['cross_scheme_keys']:,} keys signed with both ECDSA and Schnorr.",
+        "",
+        "| Transactions signed per key | Keys | Share of keys | Signatures | Share of signatures |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for b in usage["by_transactions_per_key"]:
+        lines.append(
+            f"| {b['transactions_per_key']} | {b['keys']:,} | {_pct(b['share_of_keys'], 2)} | "
+            f"{b['signatures']:,} | {_pct(b['share_of_signatures'], 2)} |"
+        )
+    return [*lines, ""]
 
 
 def _coverage_table(stats: dict[str, Any]) -> list[str]:
@@ -288,15 +398,26 @@ def _quantum_section(qx: dict[str, Any]) -> list[str]:
         "",
         "### By output class",
         "",
-        "| Class | Exposed outputs | Exposed value | Tracked unspent outputs | Tracked value |",
-        "| --- | ---: | ---: | ---: | ---: |",
+        "Tracked unspent outputs by class, their share of tracked value, and how much of "
+        "each class is exposed.",
+        "",
+        "| Class | Tracked outputs | Tracked value | Share of tracked value | Exposed outputs "
+        "| Exposed value | Exposed share of class |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for cls, tracked in qx["tracked_unspent_by_class"].items():
         exp = qx["exposed_unspent_by_class"].get(cls, {"outputs": 0, "value_sats": 0})
         lines.append(
-            f"| {cls} | {exp['outputs']:,} | {_btc(exp['value_sats'])} | "
-            f"{tracked['outputs']:,} | {_btc(tracked['value_sats'])} |"
+            f"| {cls} | {tracked['outputs']:,} | {_btc(tracked['value_sats'])} | "
+            f"{_pct(tracked['share_of_tracked_value'], 2)} | {exp['outputs']:,} | "
+            f"{_btc(exp['value_sats'])} | {_pct(tracked['exposed_share_of_class_value'], 2)} |"
         )
+    total_tracked = qx["tracked_unspent_total"]
+    lines.append(
+        f"| total | {total_tracked['outputs']:,} | {_btc(total_tracked['value_sats'])} | "
+        f"100.00% | {total['outputs']:,} | {_btc(total['value_sats'])} | "
+        f"{_pct(qx['exposed_share_of_tracked_value'], 2)} |"
+    )
     lines += [
         "",
         "### By output value",
@@ -344,15 +465,33 @@ def _readiness_section(q: dict[str, Any]) -> list[str]:
         "Year-end values (the last point is the last scanned block). Monthly values are in "
         "the JSON report.",
         "",
-        "| Year | By design | By reuse | Exposed total | Hash protected |",
-        "| --- | ---: | ---: | ---: | ---: |",
+        "| Year | By design | By reuse | Exposed total | Hash protected | Share of issued "
+        "supply | Share of tracked value |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for p in q["history"]["yearly"]:
         lines.append(
             f"| {p['period']} | {_btc(p['inherent_value_sats'])} | "
             f"{_btc(p['revealed_value_sats'])} | {_btc(p['exposed_value_sats'])} | "
-            f"{_btc(p['hash_protected_value_sats'])} |"
+            f"{_btc(p['hash_protected_value_sats'])} | "
+            f"{_pct(p['exposed_share_of_issued_supply'], 2)} | "
+            f"{_pct(p['exposed_share_of_tracked_value'], 2)} |"
         )
+    if q.get("exposure_age"):
+        lines += [
+            "",
+            "How long the keys behind today's exposed value have been public: since creation "
+            "for outputs exposed by design, since the later of creation and the first reveal "
+            "for outputs exposed by reuse.",
+            "",
+            "| Exposed for | Outputs | Value | By design | By reuse |",
+            "| --- | ---: | ---: | ---: | ---: |",
+        ]
+        for a in q["exposure_age"]:
+            lines.append(
+                f"| {a['exposed_for']} | {a['outputs']:,} | {_btc(a['value_sats'])} | "
+                f"{_btc(a['by_design_value_sats'])} | {_btc(a['by_reuse_value_sats'])} |"
+            )
     lines += [
         "",
         "### What makes value exposed",
@@ -412,10 +551,15 @@ def _readiness_section(q: dict[str, Any]) -> list[str]:
         "",
         "### Concentration of exposed value",
         "",
-        f"Exposed value is held by {conc['units']:,} locking keys or scripts. Half of it sits "
-        f"behind {needed['50%'] or 0:,} of them, 90% behind {needed['90%'] or 0:,}, and 99% "
-        f"behind {needed['99%'] or 0:,}: the number of keys an attacker would need to break "
-        "for each share. No key is identified.",
+        f"Exposed value is held by {conc['units']:,} units ({conc['units_identified_by_key']:,} "
+        f"of them identified by their public key, the rest by locking script). Half of it "
+        f"sits behind {needed['50%'] or 0:,} of them, 90% behind {needed['90%'] or 0:,}, and "
+        f"99% behind {needed['99%'] or 0:,}: the number of keys an attacker would need to "
+        "break for each share. No key is identified.",
+        "",
+        "| Largest units | Share of exposed value |",
+        "| --- | ---: |",
+        *(f"| {k} | {_pct(v, 2)} |" for k, v in conc["share_held_by_top_units"].items()),
         "",
         "| Exposed value per key or script | Units | Value |",
         "| --- | ---: | ---: |",
@@ -449,14 +593,15 @@ def _readiness_section(q: dict[str, Any]) -> list[str]:
         "Days of block space needed to move outputs into post-quantum outputs, one output per "
         "transaction, at three shares of block space.",
         "",
-        "| Set | Outputs | Count | Value | 100% of blocks | 25% | 10% |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        "| Set | Outputs | Count | Value | Full blocks | 100% of blocks | 25% | 10% |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for sc in mig["scenarios"]:
         d = sc["days_of_blocks"]
         lines.append(
             f"| {sc['set']} | {sc['threshold']} | {sc['outputs']:,} | {_btc(sc['value_sats'])} | "
-            f"{d['100%']:,} days | {d['25%']:,} days | {d['10%']:,} days |"
+            f"{sc['full_blocks']:,.2f} | {_duration(d['100%'])} | {_duration(d['25%'])} | "
+            f"{_duration(d['10%'])} |"
         )
     lines += [
         "",
@@ -495,6 +640,51 @@ def _yearly_table(yearly: list[dict[str, Any]]) -> list[str]:
             f"{m['known_nonce']['count']:,} | {m['sighash_none']['count']:,} | "
             f"{_btc(y['exposed_unspent_value_sats_created'])} |"
         )
+    if yearly:
+
+        def total(key: str) -> int:
+            return sum(int(y[key]) for y in yearly)
+
+        def count(metric: str) -> int:
+            return sum(int(y["metrics"][metric]["count"]) for y in yearly)
+
+        lines.append(
+            f"| **All years** | {total('blocks'):,} | {total('signatures'):,} | | | | "
+            f"{count('repeated_nonce'):,} | {count('known_nonce'):,} | "
+            f"{count('sighash_none'):,} | {_btc(total('exposed_unspent_value_sats_created'))} |"
+        )
+    return [*lines, ""]
+
+
+YEARLY_RATE_COLUMNS = (
+    ("high_s", "High-S"),
+    ("non_strict_der", "Non-strict DER"),
+    ("uncompressed_key", "Uncompressed keys"),
+    ("sighash_single_bug", "SIGHASH_SINGLE bug"),
+    ("nonstandard_sighash", "Non-standard sighash"),
+    ("short_nonce", "Short nonce"),
+    ("repeated_nonce", "Repeated nonce"),
+)
+
+
+def _yearly_rates(yearly: list[dict[str, Any]]) -> list[str]:
+    if not yearly:
+        return []
+    lines = [
+        "## Practice rates per year",
+        "",
+        "Rates per million signatures in the metric's denominator (see Signature practice "
+        "rates). Exact counts and rates for every metric and month are in the CSV files.",
+        "",
+        "| Year | " + " | ".join(label for _, label in YEARLY_RATE_COLUMNS) + " |",
+        "| --- | " + " | ".join("---:" for _ in YEARLY_RATE_COLUMNS) + " |",
+    ]
+    for y in yearly:
+        cells = []
+        for key, _ in YEARLY_RATE_COLUMNS:
+            rate = y["metrics"][key]["rate"]
+            cells.append("n/a" if rate is None else f"{rate * 1_000_000:,.1f}")
+        lines.append(f"| {y['period']} | " + " | ".join(cells) + " |")
     return [*lines, ""]
 
 
@@ -540,6 +730,8 @@ QUANTUM_CSV_COLUMNS: tuple[str, ...] = (
     "q_revealed_value_sats",
     "q_exposed_value_sats",
     "q_hash_protected_value_sats",
+    "q_exposed_share_of_issued_supply",
+    "q_exposed_share_of_tracked_value",
     "q_created_by_design_value_sats",
     "q_created_reused_value_sats",
     "q_revealed_by_spend_value_sats",
@@ -556,6 +748,8 @@ _QUANTUM_SOURCES: tuple[tuple[str, str], ...] = (
     ("history", "revealed_value_sats"),
     ("history", "exposed_value_sats"),
     ("history", "hash_protected_value_sats"),
+    ("history", "exposed_share_of_issued_supply"),
+    ("history", "exposed_share_of_tracked_value"),
     ("flows", "created_by_design_value_sats"),
     ("flows", "created_reused_value_sats"),
     ("flows", "revealed_value_sats"),

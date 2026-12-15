@@ -130,16 +130,19 @@ Definitions, conditions, and known false positives are in [docs/rules.md](docs/r
 
 ## Reports and statistics
 
-Every report opens with key figures and puts each finding in proportion:
+Every report is a census of every block in the range, opens with the chain state date and key figures, and puts each finding in proportion:
 
 | Section | Content |
 | --- | --- |
-| Key figures | Blocks, transactions, inputs, and signatures examined; coverage; Schnorr share; nonce findings; exposed value and its share of issued supply; burned value |
+| Key figures | Scope, signatures, keys, and quantum exposure in one table, with shares of the relevant totals |
 | Extraction coverage | Per spent output class, the share of inputs that yielded a signature |
 | Practice rates | Each practice as count, denominator, percentage, and rate per million |
 | Distributions | Signatures by input type and by sighash type |
-| Quantum exposure | By mechanism, class, value range, and creation year; distinct exposed keys; hash protected value |
-| Series | All measures per UTC year and month, including signatures by input type |
+| Compromised keys | Keys whose private key anyone can compute (nonce reuse, known nonces, trivial keys) and the unspent value still locked to them |
+| Key usage | Keys by the number of transactions they signed, reuse shares, keys used with both ECDSA and Schnorr |
+| Quantum exposure | By mechanism, class (with shares of tracked value), value range, creation year, dormancy, and how long keys have been public |
+| Quantum readiness | Exposure and its share of issued supply at every month and year end, what adds and removes exposure, new outputs, value in flight, concentration by key (top 1 to 1,000), and a migration capacity model |
+| Series | All measures per UTC year and month with all-years totals, practice rates per year, and signatures by input type |
 
 Reports redact the inputs behind nonce findings by default. `--evidence full` adds input locators (and `--resolve-txids` turns them into `txid:vin`) for private coordinated disclosure. The JSON layout is in [docs/report-schema.md](docs/report-schema.md), and [docs/sample-report.md](docs/sample-report.md) shows a report built from the synthetic chain in the test suite.
 

@@ -71,6 +71,9 @@ class TxFacts:
     spends: list[tuple[bytes, int]] = field(default_factory=list)
     revealed_key_hashes: list[bytes] = field(default_factory=list)
     revealed_script_hashes: list[bytes] = field(default_factory=list)
+    # Revealed key or script hash -> the single public key behind it, when the
+    # spend shows one (P2PKH, P2WPKH, P2SH-P2WPKH, P2SH-P2PK).
+    hash_keys: dict[bytes, bytes] = field(default_factory=dict)
     transactions: int = 0
     inputs: int = 0
     # prevout class -> [inputs, inputs with an extracted signature, value spent]
@@ -88,6 +91,7 @@ class TxFacts:
         self.spends.extend(other.spends)
         self.revealed_key_hashes.extend(other.revealed_key_hashes)
         self.revealed_script_hashes.extend(other.revealed_script_hashes)
+        self.hash_keys.update(other.hash_keys)
         self.transactions += other.transactions
         self.inputs += other.inputs
         for cls, (n, signed, value) in other.coverage.items():
@@ -232,6 +236,7 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
             col.add(parse_ecdsa(sig_items[0]), sig_items[1], "p2pkh", legacy=True)
             if prev.key is not None:
                 tx.revealed_key_hashes.append(prev.key)
+                tx.hash_keys[prev.key] = sig_items[1]
         return cls
 
     if prev.cls is OutputClass.P2WPKH:
@@ -239,6 +244,7 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
             col.add(parse_ecdsa(witness[0]), witness[1], "p2wpkh", legacy=False)
             if prev.key is not None:
                 tx.revealed_key_hashes.append(prev.key)
+                tx.hash_keys[prev.key] = witness[1]
         return cls
 
     if prev.cls is OutputClass.P2MS:
@@ -266,8 +272,10 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
                 col.add(parse_ecdsa(witness[0]), witness[1], "p2sh-p2wpkh", legacy=False)
                 if inner.key is not None:
                     tx.revealed_key_hashes.append(inner.key)
+                    tx.hash_keys[inner.key] = witness[1]
                 if prev.key is not None:
                     tx.revealed_script_hashes.append(prev.key)
+                    tx.hash_keys[prev.key] = witness[1]
             return cls
         if inner.cls is OutputClass.P2WSH:
             if _witness_script_input(col, witness, "p2sh-p2wsh"):
@@ -282,6 +290,8 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
             return cls
         if inner.cls is OutputClass.P2PK and len(sig_items) == 2:
             col.add(parse_ecdsa(sig_items[0]), inner.key, "p2sh", legacy=True)
+            if prev.key is not None and inner.key is not None:
+                tx.hash_keys[prev.key] = inner.key
             return cls
         col.scan_ecdsa(sig_items[:-1], "p2sh", legacy=True)
         return cls

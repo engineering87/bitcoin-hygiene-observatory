@@ -212,6 +212,58 @@ def _panel(title: str, content: str, note: str = "") -> str:
     return f'<div class="panel"><h3>{_e(title)}</h3>{content}{extra}</div>'
 
 
+def _keys(stats: dict[str, Any]) -> list[str]:
+    """Compromised keys and key usage; reports older than schema 6 have neither."""
+    if "value_at_risk" not in stats:
+        return []
+    risk = stats["value_at_risk"]
+    usage = stats["key_usage"]
+    rows = [
+        [
+            _e(s["definition"]),
+            f"{s['keys']:,}",
+            f"{s['unspent_outputs']:,}",
+            _btc(s["unspent_value_sats"]),
+        ]
+        for s in risk["by_source"].values()
+    ]
+    total = risk["total"]
+    rows.append(
+        [
+            "<strong>Any of these</strong>",
+            f"{total['keys']:,}",
+            f"{total['unspent_outputs']:,}",
+            _btc(total["unspent_value_sats"]),
+        ]
+    )
+    return [
+        "<h2>Keys</h2>",
+        '<div class="grid">',
+        _panel(
+            "Keys with a publicly computable private key",
+            _table(["Cause", "Keys", "Unspent outputs", "Unspent value"], rows, {1, 2, 3}),
+            risk["note"],
+        ),
+        _panel(
+            "Transactions signed per key",
+            _table(
+                ["Transactions", "Keys", "Share of keys", "Share of signatures"],
+                [
+                    [
+                        _e(b["transactions_per_key"]),
+                        f"{b['keys']:,}",
+                        _pct(b["share_of_keys"]),
+                        _pct(b["share_of_signatures"]),
+                    ]
+                    for b in usage["by_transactions_per_key"]
+                ],
+                {1, 2, 3},
+            ),
+        ),
+        "</div>",
+    ]
+
+
 def _readiness(q: dict[str, Any] | None) -> list[str]:
     """Quantum readiness panels; reports older than schema 5 have none."""
     if not q:
@@ -323,6 +375,20 @@ def run_page(report: dict[str, Any], manifest: dict[str, Any]) -> str:
                 ("Quantum exposed value", _btc(qx["exposed_unspent_total"]["value_sats"])),
                 ("Exposed share of supply", _pct(qx["exposed_share_of_issued_supply"])),
                 ("Schnorr share", _pct(stats["signatures"]["schnorr_share"])),
+                *(
+                    [
+                        (
+                            "Value on compromised keys",
+                            _btc(stats["value_at_risk"]["total"]["unspent_value_sats"]),
+                        ),
+                        (
+                            "Keys reused across transactions",
+                            _pct(stats["key_usage"]["reused_share_of_keys"]),
+                        ),
+                    ]
+                    if "value_at_risk" in stats
+                    else []
+                ),
             ]
         ),
         "<h2>Provenance</h2>",
@@ -438,6 +504,7 @@ def run_page(report: dict[str, Any], manifest: dict[str, Any]) -> str:
             ),
         ),
         "</div>",
+        *_keys(stats),
         *_readiness(report.get("quantum")),
         "<h2>Rules</h2>",
         _table(

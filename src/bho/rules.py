@@ -363,14 +363,27 @@ def _exposure(conn: sqlite3.Connection) -> dict[str, Any]:
     inherent = _total({k: v for k, v in exposed.items() if k in INHERENT_CLASSES})
     revealed = _total({k: v for k, v in exposed.items() if k not in INHERENT_CLASSES})
 
-    buckets = []
-    for label, low, high in VALUE_BUCKETS:
-        cond = f"o.value_sats >= {low}" + (f" AND o.value_sats < {high}" if high else "")
-        n, v = conn.execute(
-            f"SELECT COUNT(*), COALESCE(SUM(o.value_sats), 0) FROM outputs o "
-            f"WHERE {EXPOSED_SQL} AND {cond}"
-        ).fetchone()
-        buckets.append({"bucket": label, "outputs": n, "value_sats": int(v)})
+    value_case = " ".join(
+        f"WHEN o.value_sats >= {low}"
+        + (f" AND o.value_sats < {high}" if high else "")
+        + f" THEN {i}"
+        for i, (_, low, high) in enumerate(VALUE_BUCKETS)
+    )
+    by_value = {
+        int(b): (int(n), int(v))
+        for b, n, v in conn.execute(
+            f"SELECT CASE {value_case} END, COUNT(*), SUM(o.value_sats) FROM outputs o "
+            f"WHERE {EXPOSED_SQL} GROUP BY 1"
+        )
+    }
+    buckets = [
+        {
+            "bucket": label,
+            "outputs": by_value.get(i, (0, 0))[0],
+            "value_sats": by_value.get(i, (0, 0))[1],
+        }
+        for i, (label, _, _) in enumerate(VALUE_BUCKETS)
+    ]
 
     by_year = [
         {"year": y, "outputs": n, "value_sats": int(v or 0)}
@@ -384,21 +397,44 @@ def _exposure(conn: sqlite3.Connection) -> dict[str, Any]:
         f"SELECT COUNT(DISTINCT o.key) FROM outputs o WHERE {EXPOSED_SQL} AND o.key IS NOT NULL"
     ).fetchone()[0]
     last_time = conn.execute("SELECT MAX(time) FROM scanned_blocks").fetchone()[0] or 0
-    by_age = []
-    for label, low_years, high_years in AGE_BUCKETS:
-        cond = f"({last_time} - b.time) >= {low_years * SECONDS_PER_YEAR}"
-        if high_years is not None:
-            cond += f" AND ({last_time} - b.time) < {high_years * SECONDS_PER_YEAR}"
-        n, v = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(o.value_sats), 0) FROM outputs o "
-            f"JOIN scanned_blocks b ON b.height = o.height WHERE {EXPOSED_SQL} AND {cond}"
-        ).fetchone()
-        by_age.append({"unspent_for": label, "outputs": n, "value_sats": int(v)})
+    age_case = " ".join(
+        f"WHEN ({last_time} - b.time) >= {low * SECONDS_PER_YEAR}"
+        + (f" AND ({last_time} - b.time) < {high * SECONDS_PER_YEAR}" if high is not None else "")
+        + f" THEN {i}"
+        for i, (_, low, high) in enumerate(AGE_BUCKETS)
+    )
+    ages = {
+        int(b): (int(n), int(v))
+        for b, n, v in conn.execute(
+            f"SELECT CASE {age_case} END, COUNT(*), SUM(o.value_sats) FROM outputs o "
+            f"JOIN scanned_blocks b ON b.height = o.height WHERE {EXPOSED_SQL} GROUP BY 1"
+        )
+    }
+    by_age = [
+        {
+            "unspent_for": label,
+            "outputs": ages.get(i, (0, 0))[0],
+            "value_sats": ages.get(i, (0, 0))[1],
+        }
+        for i, (label, _, _) in enumerate(AGE_BUCKETS)
+    ]
     top = conn.execute("SELECT MAX(height) FROM scanned_blocks").fetchone()[0]
     supply = issued_supply_sats(top) if top is not None else 0
 
     def share(part: int, whole: int) -> float | None:
         return round(part / whole, 8) if whole else None
+
+    tracked_by_class: dict[str, dict[str, Any]] = {
+        cls: {
+            **entry,
+            "share_of_tracked_value": share(entry["value_sats"], tracked_total["value_sats"]),
+            "share_of_tracked_outputs": share(entry["outputs"], tracked_total["outputs"]),
+            "exposed_share_of_class_value": share(
+                exposed.get(cls, {}).get("value_sats", 0), entry["value_sats"]
+            ),
+        }
+        for cls, entry in tracked.items()
+    }
 
     return {
         "exposed_unspent_by_class": exposed,
@@ -414,7 +450,7 @@ def _exposure(conn: sqlite3.Connection) -> dict[str, Any]:
         "exposed_by_creation_year": by_year,
         "exposed_by_dormancy": by_age,
         "distinct_exposed_keys_or_scripts": distinct_keys,
-        "tracked_unspent_by_class": tracked,
+        "tracked_unspent_by_class": tracked_by_class,
         "tracked_unspent_total": tracked_total,
         "hash_protected_unspent_total": {
             "outputs": tracked_total["outputs"]
@@ -504,12 +540,31 @@ def evaluate(
     evidence: str = "redacted",
     max_evidence: int = 25,
     nonces: NonceClasses | None = None,
+    usage: dict[str, Any] | None = None,
+    at_risk: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Run every rule and return one result object per rule."""
+    """Run every rule and return one result object per rule.
+
+    ``usage`` and ``at_risk`` are the results of :func:`bho.security.key_usage`
+    and :func:`bho.security.value_at_risk`; they are computed here when the
+    caller has not already done so.
+    """
+    from . import security  # security imports this module
+
     if evidence not in ("redacted", "full"):
         raise ValueError("evidence must be 'redacted' or 'full'")
     classes = nonces or classify_nonces(conn)
     groups = classes.groups
+    usage = usage or security.key_usage(conn)
+    at_risk = at_risk or security.value_at_risk(conn, classes)
+    risk = at_risk["by_source"]
+
+    def held(source: str) -> dict[str, Any]:
+        return {
+            "keys": risk[source]["keys"],
+            "unspent_outputs": risk[source]["unspent_outputs"],
+            "unspent_value_sats": risk[source]["unspent_value_sats"],
+        }
 
     duplicates = conn.execute(
         "SELECT COUNT(*), COALESCE(SUM(c), 0) FROM ("
@@ -519,11 +574,7 @@ def evaluate(
     uncompressed = conn.execute(
         "SELECT COUNT(*), COUNT(DISTINCT key_id) FROM signatures WHERE (flags & 16) != 0"
     ).fetchone()
-    reused = conn.execute(
-        "SELECT COUNT(*) FROM (SELECT key_id FROM signatures WHERE key_id IS NOT NULL "
-        "GROUP BY key_id HAVING MIN(height * 1000000 + tx_index) "
-        "<> MAX(height * 1000000 + tx_index))"
-    ).fetchone()[0]
+    reused = usage["reused_keys"]
 
     def wrap(rule_id: str, result: dict[str, Any], findings: int) -> dict[str, Any]:
         rule = RULES_BY_ID[rule_id]
@@ -543,9 +594,13 @@ def evaluate(
         ("KH-NR-003", classes.unattributed),
     ):
         items = _group_items(conn, members, groups, evidence, max_evidence)
-        results[rule_id] = wrap(rule_id, {"groups": items}, len(members))
+        result: dict[str, Any] = {"groups": items}
+        if rule_id == "KH-NR-001":
+            result["compromised"] = held("nonce_reuse")
+        results[rule_id] = wrap(rule_id, result, len(members))
 
     known = _known_nonce(conn, evidence, max_evidence)
+    known["compromised"] = held("known_nonce")
     results["KH-NR-004"] = wrap("KH-NR-004", known, known["signatures"])
     for rule_id, where in COUNT_RULES:
         result = _count_rule(conn, where, evidence, max_evidence)
@@ -561,12 +616,9 @@ def evaluate(
         uncompressed[1],
     )
     results["KH-KEY-002"] = wrap("KH-KEY-002", {"reused_keys": reused}, reused)
-    cross_scheme = conn.execute(
-        "SELECT COUNT(*) FROM (SELECT key_id FROM signatures WHERE key_id IS NOT NULL "
-        "GROUP BY key_id HAVING MIN(scheme) <> MAX(scheme))"
-    ).fetchone()[0]
+    cross_scheme = usage["cross_scheme_keys"]
     results["KH-KEY-005"] = wrap("KH-KEY-005", {"keys": cross_scheme}, cross_scheme)
-    trivial = _trivial_keys(conn)
+    trivial = _trivial_keys(conn, risk["trivial_key"])
     results["KH-KEY-003"] = wrap(
         "KH-KEY-003", trivial, trivial["distinct_keys"] + trivial["unspent_outputs"]
     )
@@ -613,18 +665,18 @@ def _known_nonce(conn: sqlite3.Connection, evidence: str, max_evidence: int) -> 
     }
 
 
-def _trivial_keys(conn: sqlite3.Connection) -> dict[str, Any]:
+def _trivial_keys(conn: sqlite3.Connection, held: dict[str, Any]) -> dict[str, Any]:
     """KH-KEY-003: signing keys and unspent outputs with trivially small private keys."""
     signatures, keys = conn.execute(
         "SELECT COUNT(*), COUNT(DISTINCT key_id) FROM signatures WHERE (flags & 128) != 0"
     ).fetchone()
-    outputs, value = conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(value_sats), 0) FROM outputs WHERE (flags & 2) != 0"
-    ).fetchone()
     return {
         "signatures": signatures,
         "distinct_keys": keys,
-        "unspent_outputs": outputs,
-        "unspent_value_sats": int(value),
-        "note": "Outputs cover P2PK, bare multisig, and Taproot, where the key is visible.",
+        "unspent_outputs": held["unspent_outputs"],
+        "unspent_value_sats": held["unspent_value_sats"],
+        "note": (
+            "Unspent outputs that carry a trivial key directly (P2PK, Taproot) or whose key "
+            "hash was revealed by a trivial key."
+        ),
     }

@@ -33,7 +33,7 @@ from . import curve
 from .extract import TxFacts
 from .sig import STANDARD_ECDSA_SIGHASH
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 
 INPUT_TYPES: tuple[str, ...] = (
     "p2pk",
@@ -66,6 +66,8 @@ OUTPUT_TRIVIAL_KEY = 2
 OUTPUT_COINBASE = 4
 
 # Exposure mechanisms by output class.
+# Output classes whose locking script holds one public key directly.
+KEYED_CLASSES = ("p2pk", "p2tr")
 INHERENT_CLASSES = ("p2pk", "p2ms", "p2tr")
 KEY_HASH_CLASSES = ("p2pkh", "p2wpkh")
 SCRIPT_HASH_CLASSES = ("p2sh", "p2wsh")
@@ -142,11 +144,13 @@ CREATE TABLE IF NOT EXISTS outputs (
     value_sats INTEGER NOT NULL,
     cls        TEXT    NOT NULL,
     key        BLOB,
+    key_id     BLOB,
     flags      INTEGER NOT NULL DEFAULT 0,
     exposed    INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (txid, n)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_outputs_key ON outputs (key);
+CREATE INDEX IF NOT EXISTS idx_outputs_key_id ON outputs (key_id) WHERE key_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS input_coverage (
     height     INTEGER NOT NULL,
     cls        TEXT    NOT NULL,
@@ -189,11 +193,13 @@ CREATE TABLE IF NOT EXISTS exposure_snapshots (
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS revealed_key_hashes (
     key_hash     BLOB    PRIMARY KEY,
-    first_height INTEGER NOT NULL
+    first_height INTEGER NOT NULL,
+    key_id       BLOB
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS revealed_script_hashes (
     script_hash  BLOB    PRIMARY KEY,
-    first_height INTEGER NOT NULL
+    first_height INTEGER NOT NULL,
+    key_id       BLOB
 ) WITHOUT ROWID;
 """
 
@@ -219,8 +225,9 @@ class BlockRows:
     signatures: list[tuple[Any, ...]] = field(default_factory=list)
     outputs: list[tuple[Any, ...]] = field(default_factory=list)
     spends: list[tuple[bytes, int]] = field(default_factory=list)
-    revealed_key_hashes: list[bytes] = field(default_factory=list)
-    revealed_script_hashes: list[bytes] = field(default_factory=list)
+    # (hash, key_id of the single key behind it, or None)
+    revealed_key_hashes: list[tuple[bytes, bytes | None]] = field(default_factory=list)
+    revealed_script_hashes: list[tuple[bytes, bytes | None]] = field(default_factory=list)
     coverage: list[tuple[Any, ...]] = field(default_factory=list)
 
 
@@ -273,6 +280,9 @@ def block_rows(height: int, block_hash: str, block_time: int, facts: TxFacts) ->
             o.value_sats,
             o.cls.value,
             o.key,
+            key_id(o.key)
+            if o.key is not None and o.cls.value in KEYED_CLASSES and not o.invalid_key
+            else None,
             (OUTPUT_INVALID_KEY if o.invalid_key else 0)
             | (OUTPUT_TRIVIAL_KEY if o.trivial_key else 0)
             | (OUTPUT_COINBASE if o.coinbase else 0),
@@ -283,8 +293,17 @@ def block_rows(height: int, block_hash: str, block_time: int, facts: TxFacts) ->
         (height, cls, n, signed, value) for cls, (n, signed, value) in facts.coverage.items()
     ]
     rows.spends = list(facts.spends)
-    rows.revealed_key_hashes = list(facts.revealed_key_hashes)
-    rows.revealed_script_hashes = list(facts.revealed_script_hashes)
+
+    def with_keys(hashes: list[bytes]) -> list[tuple[bytes, bytes | None]]:
+        out: dict[bytes, bytes | None] = {}
+        for h in hashes:
+            pubkey = facts.hash_keys.get(h)
+            if out.get(h) is None:
+                out[h] = None if pubkey is None else key_id(pubkey)
+        return list(out.items())
+
+    rows.revealed_key_hashes = with_keys(facts.revealed_key_hashes)
+    rows.revealed_script_hashes = with_keys(facts.revealed_script_hashes)
     return rows
 
 
@@ -433,7 +452,7 @@ class Store:
                 "sighash, flags, nonce, s_tag, key_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows.signatures,
             )
-            for txid, n, height, value, cls, key, flags in rows.outputs:
+            for txid, n, height, value, cls, key, kid, flags in rows.outputs:
                 exposed = 0
                 cause = ""
                 if not flags & OUTPUT_INVALID_KEY:
@@ -443,9 +462,9 @@ class Store:
                         exposed, cause = 1, "created_reused"
                 cur = c.execute(
                     "INSERT OR IGNORE INTO outputs "
-                    "(txid, n, height, value_sats, cls, key, flags, exposed) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (txid, n, height, value, cls, key, flags, exposed),
+                    "(txid, n, height, value_sats, cls, key, key_id, flags, exposed) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (txid, n, height, value, cls, key, kid, flags, exposed),
                 )
                 if cur.rowcount != 1:
                     continue  # duplicate outpoint (BIP30): the first one stays
@@ -475,12 +494,19 @@ class Store:
                 ),
             ):
                 placeholders = ", ".join("?" for _ in classes)
-                for h in dict.fromkeys(hashes):
+                for h, kid in hashes:
                     cur = c.execute(
-                        f"INSERT OR IGNORE INTO {table} ({column}, first_height) VALUES (?, ?)",
-                        (h, rows.height),
+                        f"INSERT OR IGNORE INTO {table} ({column}, first_height, key_id) "
+                        "VALUES (?, ?, ?)",
+                        (h, rows.height, kid),
                     )
                     if cur.rowcount != 1:
+                        if kid is not None:
+                            c.execute(
+                                f"UPDATE {table} SET key_id = ? WHERE {column} = ? "
+                                "AND key_id IS NULL",
+                                (kid, h),
+                            )
                         continue
                     for cls, value in c.execute(
                         "UPDATE outputs SET exposed = 1 WHERE key = ? AND exposed = 0 "

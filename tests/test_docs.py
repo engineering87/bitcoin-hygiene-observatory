@@ -46,5 +46,16 @@ def test_metric_and_quantum_keys_are_documented():
         "early_coinbase_p2pk",
         "whole_set_dormancy",
         "migration",
+        "exposure_age",
+        "key_usage",
+        "value_at_risk",
     ):
         assert f"| `{key}` |" in schema, key
+
+
+def test_gitignore_keeps_docs_and_results_tracked():
+    """Patterns without a leading slash match in every folder; report files must stay tracked."""
+    for line in _read(".gitignore").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "report" in line:
+            assert line.startswith("/"), f"anchor '{line}' to the root"

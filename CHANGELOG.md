@@ -30,6 +30,9 @@ All notable changes to this project are documented in this file. The format foll
 - Signature extraction for P2PK, P2PKH, P2WPKH, P2SH, P2SH-P2WPKH, P2WSH, bare multisig, and Taproot key and script paths.
 - Quantum readiness statistics: exposure history at every month and year end, exposure flows by cause, exposure of newly created value, value in flight, Taproot key path share, concentration of exposed value, early coinbase P2PK outputs, whole-set dormancy, and a migration capacity model with post-quantum spend costs. Exposure is tracked incrementally during the scan and cross-checked by `bho verify`.
 - Rules KH-NR-005 (short nonce commitment) and KH-KEY-005 (key used with both ECDSA and Schnorr); keys are compared by x coordinate across encodings.
+- Classical value at risk: keys whose private key is computable from public data (nonce reuse, known nonces, trivial keys) and the unspent value still locked to them, matched through P2PK, Taproot, and revealed key and single-key script hashes (database schema 6).
+- Key usage distribution (transactions per key), exposure age, exposed share of issued supply at every month and year end, per-class shares of tracked value, top 1 to 1,000 concentration shares with keys merged across output types, all-years totals, practice rates per year, chain state date, and a census statement in reports.
+- Fewer full passes when building reports: one pass over the key index for key reuse and cross-scheme keys, and single grouped queries for value and age buckets.
 - Early check for SQLite 3.35 or later, the `py.typed` marker, and a source distribution that carries the test helpers, docs, and scripts.
 - Regtest smoke test covers quantum readiness consistency, export, results check, site, and diff; CI fails on unclosed resources.
 - Rule catalog with seventeen rules covering nonce reuse, signature practices, key practices, and exposed unspent value.

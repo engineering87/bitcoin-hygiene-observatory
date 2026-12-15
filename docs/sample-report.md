@@ -6,26 +6,41 @@
 - Chain: regtest
 - Heights: 0 to 3 (4 blocks)
 - Last block hash: `0000000000000000000000000000000000000000000000000000000000000003`
+- Chain state as of: 2024-01-01 00:00 UTC (first block: 2016-01-01 00:00 UTC)
 - Evidence mode: redacted
 - Generated: 2026-12-15T00:00:00+00:00
+
+Every figure is an exact count over every block in the range: a census, not a sample. The one exception is the migration capacity model, an estimate with stated assumptions. Rates are shares of the stated denominator. Values are in BTC with all eight decimals. Aggregates never identify a key, address, or transaction.
 
 ## Key figures
 
 | Measure | Value |
 | --- | ---: |
+| **Scope** | |
 | Blocks examined | 4 |
 | Transactions | 10 |
 | Inputs (excluding coinbase) | 7 |
+| **Signatures** | |
 | Signatures extracted | 7 |
 | Inputs with an extracted signature | 100.00% |
 | Schnorr share of signatures | 14.29% |
 | Signatures with attributed key | 100.00% |
+| Low-R share of ECDSA signatures | 66.67% |
+| **Keys** | |
 | Distinct attributed keys | 5 |
+| Keys reused across transactions | 1 (20.00%) |
+| Signatures made by reused keys | 28.57% |
 | Repeated nonce groups (KH-NR-001 to 003) | 2 |
-| Keys in repeated nonce groups | 3 (60.0000%) |
+| Keys in repeated nonce groups | 3 (60.00%) |
 | Signatures with a publicly known nonce | 2 |
-| Quantum exposed unspent value | 35.40000000 BTC |
+| Keys with a publicly computable private key | 5 |
+| Unspent value on those keys | 35.40000000 BTC (4 outputs) |
+| **Quantum exposure** | |
+| Exposed unspent value | 35.40000000 BTC |
+| Of which exposed by design | 25.90000000 BTC |
+| Of which exposed by reuse | 9.50000000 BTC |
 | Exposed share of issued supply | 17.70% |
+| Exposed share of tracked unspent value | 46.46% |
 | Burned to invalid keys | 0.00000000 BTC |
 
 ## Extraction coverage
@@ -91,7 +106,7 @@ _Inputs without an extracted signature are mostly scripts that need no signature
 | KH-SIG-006 | low | Non-standard ECDSA sighash type | 0 |
 | KH-KEY-001 | info | Uncompressed public key | 0 |
 | KH-KEY-002 | low | Public key reused across transactions | 1 |
-| KH-KEY-003 | high | Public key with a trivially small private key | 7 |
+| KH-KEY-003 | high | Public key with a trivially small private key | 9 |
 | KH-KEY-004 | info | Output locked to an invalid public key | 0 |
 | KH-KEY-005 | low | Public key used with both ECDSA and Schnorr | 0 |
 | KH-QX-001 | medium | Unspent value locked to an exposed public key | 4 |
@@ -115,6 +130,38 @@ _Inputs without an extracted signature are mostly scripts that need no signature
 | k=900 | 1 | 1 | 3 to 3 |
 | k=901 | 1 | 1 | 3 to 3 |
 
+## Compromised keys and value at risk
+
+Keys whose private key anyone can compute from public data, and the unspent value still locked to them. Funds there can be taken by anyone who runs the computation.
+
+| Cause | Keys | Unspent outputs | Unspent value |
+| --- | ---: | ---: | ---: |
+| KH-NR-001: the same nonce under one key with different s values | 1 | 0 | 0.00000000 BTC |
+| KH-NR-004: a nonce equal to x(kG) for a publicly known k | 1 | 1 | 0.50000000 BTC |
+| KH-KEY-003: a private key from 1 to 1024, or 1/2 | 5 | 4 | 35.40000000 BTC |
+| Any of these (each key once) | 5 | 4 | 35.40000000 BTC |
+
+| Output class | Outputs | Value |
+| --- | ---: | ---: |
+| p2pk | 1 | 25.00000000 BTC |
+| p2tr | 1 | 0.90000000 BTC |
+| p2wpkh | 2 | 9.50000000 BTC |
+
+_Keys are matched to unspent P2PK and Taproot outputs directly, and to P2PKH, P2WPKH, P2SH-P2WPKH, and P2SH-P2PK outputs through the hash a spend revealed. Multisig and other scripts are not matched, so the value is a lower bound. Trivial keys also include unspent outputs that carry such a key directly. A key counted under several sources is counted once in the total._
+
+## Key usage
+
+5 attributed keys made 7 signatures. 4 keys signed in a single transaction; 1 (20.00%) signed in two or more and made 28.57% of the signatures. 0 keys signed with both ECDSA and Schnorr.
+
+| Transactions signed per key | Keys | Share of keys | Signatures | Share of signatures |
+| --- | ---: | ---: | ---: | ---: |
+| 1 transaction | 4 | 80.00% | 5 | 71.43% |
+| 2 transactions | 1 | 20.00% | 2 | 28.57% |
+| 3 to 10 | 0 | 0.00% | 0 | 0.00% |
+| 11 to 100 | 0 | 0.00% | 0 | 0.00% |
+| 101 to 1,000 | 0 | 0.00% | 0 | 0.00% |
+| more than 1,000 | 0 | 0.00% | 0 | 0.00% |
+
 ## Quantum exposure (KH-QX-001)
 
 Unspent value whose public key is already visible on chain. A cryptographically relevant quantum computer could derive those keys; value behind an unrevealed hash would stay protected until it is spent.
@@ -134,11 +181,14 @@ Unspent value whose public key is already visible on chain. A cryptographically 
 
 ### By output class
 
-| Class | Exposed outputs | Exposed value | Tracked unspent outputs | Tracked value |
-| --- | ---: | ---: | ---: | ---: |
-| p2pk | 1 | 25.00000000 BTC | 1 | 25.00000000 BTC |
-| p2tr | 1 | 0.90000000 BTC | 1 | 0.90000000 BTC |
-| p2wpkh | 2 | 9.50000000 BTC | 4 | 50.30000000 BTC |
+Tracked unspent outputs by class, their share of tracked value, and how much of each class is exposed.
+
+| Class | Tracked outputs | Tracked value | Share of tracked value | Exposed outputs | Exposed value | Exposed share of class |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| p2pk | 1 | 25.00000000 BTC | 32.81% | 1 | 25.00000000 BTC | 100.00% |
+| p2tr | 1 | 0.90000000 BTC | 1.18% | 1 | 0.90000000 BTC | 100.00% |
+| p2wpkh | 4 | 50.30000000 BTC | 66.01% | 2 | 9.50000000 BTC | 18.89% |
+| total | 6 | 76.20000000 BTC | 100.00% | 4 | 35.40000000 BTC | 46.46% |
 
 ### By output value
 
@@ -180,11 +230,21 @@ How exposure formed and changed over time, what creates it today, how concentrat
 
 Year-end values (the last point is the last scanned block). Monthly values are in the JSON report.
 
-| Year | By design | By reuse | Exposed total | Hash protected |
+| Year | By design | By reuse | Exposed total | Hash protected | Share of issued supply | Share of tracked value |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2016 | 26.00000000 BTC | 10.00000000 BTC | 36.00000000 BTC | 41.00000000 BTC | 36.00% | 46.75% |
+| 2020 | 26.00000000 BTC | 0.00000000 BTC | 26.00000000 BTC | 49.90000000 BTC | 17.33% | 34.26% |
+| 2024 | 25.90000000 BTC | 9.50000000 BTC | 35.40000000 BTC | 40.80000000 BTC | 17.70% | 46.46% |
+
+How long the keys behind today's exposed value have been public: since creation for outputs exposed by design, since the later of creation and the first reveal for outputs exposed by reuse.
+
+| Exposed for | Outputs | Value | By design | By reuse |
 | --- | ---: | ---: | ---: | ---: |
-| 2016 | 26.00000000 BTC | 10.00000000 BTC | 36.00000000 BTC | 41.00000000 BTC |
-| 2020 | 26.00000000 BTC | 0.00000000 BTC | 26.00000000 BTC | 49.90000000 BTC |
-| 2024 | 25.90000000 BTC | 9.50000000 BTC | 35.40000000 BTC | 40.80000000 BTC |
+| less than 1 year | 3 | 10.40000000 BTC | 0.90000000 BTC | 9.50000000 BTC |
+| 1 to 5 years | 0 | 0.00000000 BTC | 0.00000000 BTC | 0.00000000 BTC |
+| 5 to 10 years | 1 | 25.00000000 BTC | 25.00000000 BTC | 0.00000000 BTC |
+| 10 to 15 years | 0 | 0.00000000 BTC | 0.00000000 BTC | 0.00000000 BTC |
+| 15 years or more | 0 | 0.00000000 BTC | 0.00000000 BTC | 0.00000000 BTC |
 
 ### What makes value exposed
 
@@ -214,7 +274,14 @@ Taproot spends by path (BIP-360 P2MR keeps only the script path):
 
 ### Concentration of exposed value
 
-Exposed value is held by 4 locking keys or scripts. Half of it sits behind 1 of them, 90% behind 2, and 99% behind 4: the number of keys an attacker would need to break for each share. No key is identified.
+Exposed value is held by 4 units (4 of them identified by their public key, the rest by locking script). Half of it sits behind 1 of them, 90% behind 2, and 99% behind 4: the number of keys an attacker would need to break for each share. No key is identified.
+
+| Largest units | Share of exposed value |
+| --- | ---: |
+| top 1 | 70.62% |
+| top 10 | 100.00% |
+| top 100 | 100.00% |
+| top 1,000 | 100.00% |
 
 | Exposed value per key or script | Units | Value |
 | --- | ---: | ---: |
@@ -224,7 +291,7 @@ Exposed value is held by 4 locking keys or scripts. Half of it sits behind 1 of 
 | 100 to 1,000 BTC | 0 | 0.00000000 BTC |
 | 1,000 BTC and above | 0 | 0.00000000 BTC |
 
-_One private key can appear as several units (for example a P2PK key and its P2PKH hash), so these counts are an upper bound on the keys an attacker needs._
+_Outputs locked to the same public key count as one unit across P2PK, Taproot, and revealed P2PKH, P2WPKH, and single-key P2SH outputs. Multisig and other scripts count per script, and keys hidden in them are not merged, so unit counts are an upper bound on the keys an attacker needs._
 
 ### Early mining outputs and long dormant value
 
@@ -242,16 +309,16 @@ Unspent P2PK coinbase outputs created before 2011: 0 outputs, 0.00000000 BTC, al
 
 Days of block space needed to move outputs into post-quantum outputs, one output per transaction, at three shares of block space.
 
-| Set | Outputs | Count | Value | 100% of blocks | 25% | 10% |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| exposed | all outputs | 4 | 35.40000000 BTC | 0.0 days | 0.0 days | 0.0 days |
-| exposed | 0.01 BTC and above | 4 | 35.40000000 BTC | 0.0 days | 0.0 days | 0.0 days |
-| exposed | 1 BTC and above | 2 | 34.00000000 BTC | 0.0 days | 0.0 days | 0.0 days |
-| exposed | 10 BTC and above | 1 | 25.00000000 BTC | 0.0 days | 0.0 days | 0.0 days |
-| all tracked | all outputs | 6 | 76.20000000 BTC | 0.0 days | 0.0 days | 0.0 days |
-| all tracked | 0.01 BTC and above | 6 | 76.20000000 BTC | 0.0 days | 0.0 days | 0.0 days |
-| all tracked | 1 BTC and above | 4 | 74.80000000 BTC | 0.0 days | 0.0 days | 0.0 days |
-| all tracked | 10 BTC and above | 2 | 63.90000000 BTC | 0.0 days | 0.0 days | 0.0 days |
+| Set | Outputs | Count | Value | Full blocks | 100% of blocks | 25% | 10% |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| exposed | all outputs | 4 | 35.40000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| exposed | 0.01 BTC and above | 4 | 35.40000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| exposed | 1 BTC and above | 2 | 34.00000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
+| exposed | 10 BTC and above | 1 | 25.00000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
+| all tracked | all outputs | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| all tracked | 0.01 BTC and above | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| all tracked | 1 BTC and above | 4 | 74.80000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| all tracked | 10 BTC and above | 2 | 63.90000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
 
 Cost of spending a post-quantum output afterwards (one input, two outputs):
 
@@ -273,6 +340,17 @@ Years are UTC calendar years of the block timestamp. The monthly series is in th
 | 2016 | 2 | 1 | 0.00% | 100.00% | 0.0000% | 1 | 0 | 0 | 25.00000000 BTC |
 | 2020 | 1 | 2 | 0.00% | 100.00% | 0.0000% | 2 | 0 | 0 | 9.00000000 BTC |
 | 2024 | 1 | 4 | 25.00% | 33.33% | 0.0000% | 1 | 2 | 1 | 1.40000000 BTC |
+| **All years** | 4 | 7 | | | | 4 | 2 | 1 | 35.40000000 BTC |
+
+## Practice rates per year
+
+Rates per million signatures in the metric's denominator (see Signature practice rates). Exact counts and rates for every metric and month are in the CSV files.
+
+| Year | High-S | Non-strict DER | Uncompressed keys | SIGHASH_SINGLE bug | Non-standard sighash | Short nonce | Repeated nonce |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2016 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 1,000,000.0 |
+| 2020 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 1,000,000.0 |
+| 2024 | 0.0 | 0.0 | 0.0 | 333,333.3 | 0.0 | 0.0 | 250,000.0 |
 
 ## Signatures by input type per year
 

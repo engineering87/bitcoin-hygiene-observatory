@@ -21,7 +21,7 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 
 **Condition:** for some `(nonce, pubkey)` pair with a known key, at least two distinct normalized `s` values exist.
 
-**Impact:** two signatures with the same nonce, the same key, and different digests expose the private key. Funds locked to that key must be considered compromised.
+**Impact:** two signatures with the same nonce, the same key, and different digests expose the private key. Funds locked to that key must be considered compromised. The result reports how many such keys exist and the unspent value still locked to them (see Value at risk below).
 
 **False positives:** none known for attributed keys. Identical signatures (same `s`) do not count here; they surface under KH-SIG-005.
 
@@ -41,7 +41,7 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 
 **Condition:** the nonce commitment equals `x(kG)` for `k` from 1 to 1024, or for `k = 1/2 mod n`, whose x coordinate `00000000000000000000003b78ce563f89a0ed9414f5aa28ad0d96d6795f9c63` is used on chain to produce shorter signatures. The table is built from public arithmetic on the generator point (`curve.py`).
 
-**Impact:** a nonce that everyone knows reveals the signing key from one signature. No second signature is needed.
+**Impact:** a nonce that everyone knows reveals the signing key from one signature. No second signature is needed. The result reports the keys affected and the unspent value still locked to them.
 
 **Reporting:** grouped by the known scalar, with signature counts and distinct keys. Groups of KH-NR-001 to 003 also carry a `known_nonce` label when their nonce is in the table.
 
@@ -95,9 +95,9 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 
 ### KH-KEY-003: Public key with a trivially small private key (high)
 
-**Condition:** a signing key, or the key of an unspent P2PK, bare multisig, or Taproot output, has the x coordinate of `kG` for `k` from 1 to 1024 or `k = 1/2`.
+**Condition:** a signing key, or the key of an unspent P2PK or Taproot output, has the x coordinate of `kG` for `k` from 1 to 1024 or `k = 1/2`.
 
-**Impact:** the private key is public knowledge; anything sent there can be taken by anyone. Findings count keys and unspent outputs.
+**Impact:** the private key is public knowledge; anything sent there can be taken by anyone. Findings count keys and unspent outputs. Unspent outputs include those locked to such a key directly and those behind a key hash that such a key revealed.
 
 ### KH-KEY-004: Output locked to an invalid public key (info)
 
@@ -110,6 +110,17 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 **Condition:** one key, compared by x coordinate, has attributed signatures under both ECDSA and BIP340 Schnorr.
 
 **Impact:** BIP340 advises against using one key with two signature schemes, because a weakness in either can affect the other. Findings count keys; no key is listed.
+
+## Value at risk
+
+Three rules make a private key computable from public data: KH-NR-001, KH-NR-004, and KH-KEY-003. For these keys the report sums the unspent value still locked to them (`statistics.value_at_risk`). A key is matched to:
+
+- unspent P2PK and Taproot outputs that carry it, by the stored key digest (`outputs.key_id`);
+- unspent P2PKH and P2WPKH outputs whose key hash it revealed, and unspent P2SH outputs whose single-key script (P2SH-P2WPKH, P2SH-P2PK) it revealed (`revealed_key_hashes.key_id`, `revealed_script_hashes.key_id`).
+
+Multisig and other scripts are not matched, so the figure is a lower bound. The total counts each key and each output once, even when several rules flag the same key. Only counts and sums are reported.
+
+KH-KEY-002 and KH-KEY-005 come from the same pass over the key index that builds the key usage distribution (`statistics.key_usage`): keys by the number of distinct transactions they signed.
 
 ## Exposure rules
 

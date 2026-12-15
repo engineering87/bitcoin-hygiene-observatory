@@ -76,7 +76,7 @@ Status: **existing** means already in the report; **planned** means proposed her
 | Statistic | Definition | Status |
 | --- | --- | --- |
 | Value in flight | Value spent per block from hash-protected outputs, whose keys appear only at broadcast. This is the value exposed to a short-range attack if confirmation took longer than an attack. | existing |
-| Key exposure windows | Median and percentiles of the time between first key reveal and the last spend from the same key hash: how long reused keys stay live | planned (needs per-key timestamps) |
+| Exposure age | Exposed unspent value by how long its key has been public: since creation for structural exposure, since the later of creation and first reveal for reuse. This shows how long value has sat in reach of a long-range attack. | existing |
 
 ### 4.4 Migration capacity model
 
@@ -100,7 +100,7 @@ Validation: the totals must stay comparable with Galaxy Research (121 days for a
 
 ## 5. Implementation
 
-Implemented in database schema 5 and report schema 5:
+Implemented in database schema 5 and report schema 5, extended in schema 6:
 
 1. Per-block tables record new outputs by class (`output_creation`), inputs and spent value by class (`input_coverage`), and what changed exposure in the block (`exposure_flows`).
 2. Each unspent output carries a coinbase flag and an `exposed` flag. The flag is set at creation (by design, or because the key or script hash was already revealed) and updated when a later spend reveals the key. Running totals live in `exposure_totals`.
@@ -108,9 +108,9 @@ Implemented in database schema 5 and report schema 5:
 4. `bho verify` recomputes exposure from the revealed hash tables and compares it with the incremental flag, and compares the running totals with the outputs table.
 5. The report adds concentration, dormancy, early coinbase, and the migration model (`quantum` object), the short nonce rule (KH-NR-005), and the cross-scheme key rule (KH-KEY-005). The dashboard and CSV files carry the new series.
 
-Multisig thresholds needed no extra data: a bare multisig output or a revealed multisig script shows all its keys at once. Key exposure windows remain open, because they need the time of first reveal per key hash, which the compact schema does not keep.
+Multisig thresholds needed no extra data: a bare multisig output or a revealed multisig script shows all its keys at once. Schema 6 links every revealed key hash and single-key script hash to the key that revealed it, so concentration counts real keys across P2PK, Taproot, P2PKH, P2WPKH, and single-key P2SH outputs, and the exposure age table measures how long keys have been public. The same link gives the value still held by keys whose private key is publicly computable (classical risk, reported beside quantum risk).
 
-Databases from earlier versions must be rebuilt with a new scan.
+Databases from earlier schema versions must be rebuilt with a new scan.
 
 ## 6. Ethics
 

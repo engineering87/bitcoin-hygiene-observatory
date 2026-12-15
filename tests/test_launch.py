@@ -23,7 +23,7 @@ from chainkit import (
 from test_census import node_for_chain
 
 from bho.cli import main
-from bho.report import build_report
+from bho.report import REPORT_SCHEMA_VERSION, build_report
 from bho.rpc import RpcClient, RpcError
 from bho.scanner import ScanError, plan_scan, run_scan
 from bho.store import Store
@@ -526,7 +526,7 @@ def test_cli_verify_export_site_and_diff_over_http(tmp_path, capsys):
     assert manifest["verification"]["status"] == "pass"
     assert manifest["node"]["chain"] == "regtest"
     report = json.loads((bundle / "report.json").read_text())
-    assert report["report_schema_version"] == "5" and "quantum" in report
+    assert report["report_schema_version"] == REPORT_SCHEMA_VERSION and "quantum" in report
 
     spec = importlib.util.spec_from_file_location(
         "check_results", Path(__file__).parent.parent / "scripts" / "check_results.py"

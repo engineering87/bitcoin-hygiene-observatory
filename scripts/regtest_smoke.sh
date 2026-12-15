@@ -146,6 +146,14 @@ exposed_all = next(
 )
 if exposed_all["outputs"] != total["outputs"]:
     problems.append("migration model and exposure rule count different exposed outputs")
+risk = stats["value_at_risk"]["total"]
+if risk["keys"] or risk["unspent_outputs"]:
+    problems.append(f"fresh wallets reported compromised keys: {risk}")
+aged = sum(a["value_sats"] for a in quantum["exposure_age"])
+if aged != total["value_sats"]:
+    problems.append(f"exposure age sums to {aged}, rule says {total['value_sats']}")
+if stats["key_usage"]["attributed_keys"] != stats["population"]["distinct_attributed_keys"]:
+    problems.append("key usage and population disagree on attributed keys")
 print(json.dumps({"input_types": types, "exposed": exposure, "low_r": low_r}, indent=2))
 if problems:
     print("SMOKE TEST FAILED:")

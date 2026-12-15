@@ -11,6 +11,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from .rules import issued_supply_sats
 from .store import INHERENT_CLASSES, KEY_HASH_CLASSES, SCRIPT_HASH_CLASSES, month_of
 
 SECONDS_PER_YEAR = 31_557_600
@@ -110,7 +111,13 @@ def _history(conn: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
         for state in ("inherent", "revealed", "hash_protected", "burned"):
             point.setdefault(f"{state}_outputs", 0)
             point.setdefault(f"{state}_value_sats", 0)
-        point["exposed_value_sats"] = point["inherent_value_sats"] + point["revealed_value_sats"]
+        exposed = point["inherent_value_sats"] + point["revealed_value_sats"]
+        tracked = exposed + point["hash_protected_value_sats"]
+        point["exposed_value_sats"] = exposed
+        point["exposed_outputs"] = point["inherent_outputs"] + point["revealed_outputs"]
+        point["issued_supply_sats"] = issued_supply_sats(point["height"])
+        point["exposed_share_of_issued_supply"] = _ratio(exposed, point["issued_supply_sats"])
+        point["exposed_share_of_tracked_value"] = _ratio(exposed, tracked)
         monthly.append(point)
     yearly_map: dict[str, dict[str, Any]] = {}
     for point in monthly:
@@ -227,25 +234,48 @@ def _in_flight(conn: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
     return {"yearly": rows(years, blocks_y), "monthly": rows(months, blocks_m)}
 
 
+TOP_UNITS = (1, 10, 100, 1000)
+
+
 def _concentration(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Exposed value per locking key or script, in buckets, without identities."""
+    """Exposed value per public key (or locking script), in buckets, without identities.
+
+    Outputs are grouped by the key that controls them where it is known: the
+    key in a P2PK or Taproot output, or the key that revealed a key hash or a
+    single-key script hash. Other scripts are grouped by their own hash.
+    """
     total = conn.execute(
         "SELECT COALESCE(SUM(value_sats), 0) FROM outputs WHERE exposed = 1"
     ).fetchone()[0]
+    key_hash = ", ".join(f"'{c}'" for c in KEY_HASH_CLASSES)
+    script_hash = ", ".join(f"'{c}'" for c in SCRIPT_HASH_CLASSES)
     buckets = {label: [0, 0] for label, _, _ in CONCENTRATION_BUCKETS}
     targets = {"50%": 0.5, "90%": 0.9, "99%": 0.99}
     needed: dict[str, int | None] = {k: None for k in targets}
+    top: dict[int, int] = {}
     running = 0
     count = 0
-    for (value,) in conn.execute(
-        "SELECT v FROM ("
-        " SELECT SUM(value_sats) AS v FROM outputs WHERE exposed = 1 AND key IS NOT NULL"
-        " GROUP BY key"
-        " UNION ALL SELECT value_sats AS v FROM outputs WHERE exposed = 1 AND key IS NULL"
-        ") ORDER BY v DESC"
+    keyed = 0
+    for value, by_key in conn.execute(
+        "SELECT SUM(value_sats) AS v, MAX(by_key) FROM ("
+        " SELECT o.value_sats,"
+        "  COALESCE(o.key_id, rk.key_id, rs.key_id) IS NOT NULL AS by_key,"
+        "  CASE WHEN COALESCE(o.key_id, rk.key_id, rs.key_id) IS NOT NULL"
+        "   THEN 'k' || hex(COALESCE(o.key_id, rk.key_id, rs.key_id))"
+        "   WHEN o.key IS NOT NULL THEN 's' || o.cls || hex(o.key)"
+        "   ELSE 'o' || hex(o.txid) || ':' || o.n END AS unit"
+        " FROM outputs o"
+        f" LEFT JOIN revealed_key_hashes rk ON o.cls IN ({key_hash}) AND rk.key_hash = o.key"
+        f" LEFT JOIN revealed_script_hashes rs ON o.cls IN ({script_hash})"
+        "  AND rs.script_hash = o.key"
+        " WHERE o.exposed = 1"
+        ") GROUP BY unit ORDER BY v DESC"
     ):
         count += 1
+        keyed += int(by_key)
         running += value
+        if count in TOP_UNITS:
+            top[count] = running
         for label, low, high in CONCENTRATION_BUCKETS:
             if value >= low and (high is None or value < high):
                 buckets[label][0] += 1
@@ -254,16 +284,24 @@ def _concentration(conn: sqlite3.Connection) -> dict[str, Any]:
         for name, share in targets.items():
             if needed[name] is None and total and running >= share * total:
                 needed[name] = count
+    for n in TOP_UNITS:
+        if n > count:
+            top.setdefault(n, running)
     return {
-        "unit": "locking key or script",
+        "unit": "public key where known, otherwise locking script",
         "units": count,
+        "units_identified_by_key": keyed,
+        "exposed_value_sats": int(total),
         "by_value_per_unit": [
             {"bucket": label, "units": n, "value_sats": v} for label, (n, v) in buckets.items()
         ],
         "units_holding_share_of_exposed_value": needed,
+        "share_held_by_top_units": {f"top {n:,}": _ratio(top[n], total) for n in TOP_UNITS},
         "note": (
-            "One private key can appear as several units (for example a P2PK key and its "
-            "P2PKH hash), so these counts are an upper bound on the keys an attacker needs."
+            "Outputs locked to the same public key count as one unit across P2PK, Taproot, "
+            "and revealed P2PKH, P2WPKH, and single-key P2SH outputs. Multisig and other "
+            "scripts count per script, and keys hidden in them are not merged, so unit counts "
+            "are an upper bound on the keys an attacker needs."
         ),
     }
 
@@ -284,19 +322,24 @@ def _early_coinbase(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def _whole_set_dormancy(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     last = conn.execute("SELECT MAX(time) FROM scanned_blocks").fetchone()[0] or 0
-    out = []
-    for label, low, high in WHOLE_SET_AGES:
-        cond = f"({last} - b.time) >= {low * SECONDS_PER_YEAR}"
-        if high is not None:
-            cond += f" AND ({last} - b.time) < {high * SECONDS_PER_YEAR}"
-        n, v, ev = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(o.value_sats), 0), "
-            "COALESCE(SUM(o.value_sats * o.exposed), 0) FROM outputs o "
-            f"JOIN scanned_blocks b ON b.height = o.height WHERE {cond}"
-        ).fetchone()
-        out.append(
-            {"unspent_for": label, "outputs": n, "value_sats": int(v), "exposed_value_sats": ev}
+    cases = " ".join(
+        f"WHEN ({last} - b.time) >= {low * SECONDS_PER_YEAR}"
+        + (f" AND ({last} - b.time) < {high * SECONDS_PER_YEAR}" if high is not None else "")
+        + f" THEN {i}"
+        for i, (_, low, high) in enumerate(WHOLE_SET_AGES)
+    )
+    found = {
+        int(bucket): (int(n), int(v), int(ev))
+        for bucket, n, v, ev in conn.execute(
+            f"SELECT CASE {cases} END AS bucket, COUNT(*), SUM(o.value_sats), "
+            "SUM(o.value_sats * o.exposed) FROM outputs o "
+            "JOIN scanned_blocks b ON b.height = o.height GROUP BY bucket"
         )
+    }
+    out = []
+    for i, (label, _, _) in enumerate(WHOLE_SET_AGES):
+        n, v, ev = found.get(i, (0, 0, 0))
+        out.append({"unspent_for": label, "outputs": n, "value_sats": v, "exposed_value_sats": ev})
     return out
 
 
@@ -321,9 +364,10 @@ def _migration(conn: sqlite3.Connection) -> dict[str, Any]:
                     "value_sats": value,
                     "vbytes_one_output_per_transaction": round(one_by_one),
                     "vbytes_inputs_only": round(consolidated),
+                    "full_blocks": round(one_by_one / BLOCK_VBYTES, 4),
                     "days_of_blocks": {
                         f"{int(share * 100)}%": round(
-                            one_by_one / (BLOCK_VBYTES * BLOCKS_PER_DAY * share), 2
+                            one_by_one / (BLOCK_VBYTES * BLOCKS_PER_DAY * share), 6
                         )
                         for share in BLOCK_SHARES
                     },
