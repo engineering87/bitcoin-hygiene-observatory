@@ -3,7 +3,8 @@
 Fails when a bundle:
 - is missing a file listed in the bundle format,
 - has a file whose SHA-256 differs from SHA256SUMS or the manifest,
-- carries anything but redacted evidence (input locators of any kind).
+- carries anything but redacted evidence: input locators of any kind, exact
+  block heights of findings, or monthly counts of nonce findings.
 
 Usage: python scripts/check_results.py [results folder]
 """
@@ -18,14 +19,21 @@ from pathlib import Path
 REQUIRED = ("report.md", "report.json", "yearly.csv", "monthly.csv", "manifest.json", "SHA256SUMS")
 
 
+SUPPRESSED_MONTHLY = ("repeated_nonce", "known_nonce", "trivial_key")
+
+
 def _has_evidence(report: dict[str, object]) -> bool:
-    """True if any rule result carries input locators (full evidence)."""
+    """True if any rule result carries locators or exact heights (full evidence)."""
     for rule in report.get("rules", []):  # type: ignore[union-attr]
         result = rule.get("result", {})
-        if "sample_inputs" in result:
+        if "sample_inputs" in result or "first_height" in result:
             return True
         for group in [*result.get("groups", []), *result.get("by_nonce", [])]:
-            if "inputs" in group:
+            if "inputs" in group or "first_height" in group:
+                return True
+    for period in report.get("statistics", {}).get("monthly", []):  # type: ignore[union-attr]
+        for key in SUPPRESSED_MONTHLY:
+            if period["metrics"][key]["count"] is not None:
                 return True
     return False
 
@@ -46,7 +54,10 @@ def check_bundle(bundle: Path) -> list[str]:
     if manifest.get("evidence_mode") != "redacted" or report.get("evidence_mode") != "redacted":
         problems.append("evidence mode is not redacted")
     if _has_evidence(report):
-        problems.append("report.json contains input locators (full evidence)")
+        problems.append(
+            "report.json contains full evidence (input locators, exact heights of findings, "
+            "or monthly nonce counts)"
+        )
     return problems
 
 

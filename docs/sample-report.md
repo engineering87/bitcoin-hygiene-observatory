@@ -12,6 +12,8 @@
 
 Every figure is an exact count over every block in the range: a census, not a sample. The one exception is the migration capacity model, an estimate with stated assumptions. Rates are shares of the stated denominator. Values are in BTC with all eight decimals. Aggregates never identify a key, address, or transaction.
 
+Provided as is, without warranty, for research, auditing, and coordinated disclosure. Not financial, legal, or security advice. Using these results to take funds you do not own is prohibited. See DISCLAIMER.md and ETHICS.md in the project repository.
+
 ## Key figures
 
 | Measure | Value |
@@ -113,22 +115,22 @@ _Inputs without an extracted signature are mostly scripts that need no signature
 
 ## KH-NR-001: Nonce reuse under one public key
 
-| Group | Occurrences | Distinct s | Keys | Unattributed | Heights | Schemes | Known nonce |
+| Group | Occurrences | Distinct s | Keys | Unattributed | When | Schemes | Known nonce |
 | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
-| `cce3f3ed592c30d2` | 2 | 2 | 1 | 0 | 1 to 2 | ecdsa |  |
+| `cce3f3ed592c30d2` | 2 | 2 | 1 | 0 | 2016 to 2020 | ecdsa |  |
 
 ## KH-NR-002: Nonce shared across different public keys
 
-| Group | Occurrences | Distinct s | Keys | Unattributed | Heights | Schemes | Known nonce |
+| Group | Occurrences | Distinct s | Keys | Unattributed | When | Schemes | Known nonce |
 | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
-| `309cbc896e157bfa` | 2 | 2 | 2 | 0 | 2 to 3 | ecdsa |  |
+| `309cbc896e157bfa` | 2 | 2 | 2 | 0 | 2020 to 2024 | ecdsa |  |
 
 ## KH-NR-004: Signature with a publicly known nonce
 
-| Known nonce | Signatures | Distinct keys | Heights |
+| Known nonce | Signatures | Distinct keys | When |
 | --- | ---: | ---: | --- |
-| k=900 | 1 | 1 | 3 to 3 |
-| k=901 | 1 | 1 | 3 to 3 |
+| k=900 | 1 | 1 | 2024 |
+| k=901 | 1 | 1 | 2024 |
 
 ## Compromised keys and value at risk
 

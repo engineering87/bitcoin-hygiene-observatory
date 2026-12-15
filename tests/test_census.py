@@ -141,7 +141,9 @@ def test_full_census(tmp_path):
     assert nr1["findings"] == 1
     group = nr1["result"]["groups"][0]
     assert group["occurrences"] == 2 and group["distinct_s"] == 2
-    assert group["first_height"] == 1 and group["last_height"] == 2
+    # Redacted reports carry years, not the block heights of the signatures.
+    assert "first_height" not in group
+    assert group["first_year"] == 2016 and group["last_year"] == 2020
 
     nr2 = rule(report, "KH-NR-002")
     assert nr2["findings"] == 1
@@ -334,3 +336,45 @@ def test_exposure_by_dormancy(tmp_path):
     assert ages["less than 1 year"]["outputs"] == 2
     assert ages["10 years or more"]["outputs"] == 0
     assert sum(b["value_sats"] for b in ages.values()) == 3_540_000_000
+
+
+def test_redacted_reports_hide_where_findings_are(tmp_path):
+    """Published reports must not point at the blocks that hold weak signatures."""
+    import json
+
+    from bho.report import build_report, render_csv
+    from bho.store import Store
+
+    path = tmp_path / "r.sqlite"
+    scan_all(path)
+    with Store(path) as store:
+        redacted = build_report(store)
+        full = build_report(store, evidence="full")
+    text = json.dumps(redacted["rules"])
+    assert "first_height" not in text and "last_height" not in text
+    for period in redacted["statistics"]["monthly"]:
+        assert period["metrics"]["repeated_nonce"]["count"] is None
+        assert period["metrics"]["low_r"]["count"] is not None
+    yearly = {y["period"]: y for y in redacted["statistics"]["yearly"]}
+    assert yearly["2016"]["metrics"]["repeated_nonce"]["count"] == 1
+    monthly_csv = render_csv(redacted, "month").splitlines()
+    header = monthly_csv[0].split(",")
+    column = header.index("repeated_nonce_count")
+    assert all(row.split(",")[column] == "" for row in monthly_csv[1:])
+    nr1 = rule(full, "KH-NR-001")["result"]["groups"][0]
+    assert nr1["first_height"] == 1 and nr1["last_height"] == 2
+    assert full["statistics"]["monthly"][0]["metrics"]["repeated_nonce"]["count"] is not None
+
+
+def test_reports_carry_the_notice(tmp_path):
+    from bho.report import build_report, render_markdown
+    from bho.store import Store
+
+    path = tmp_path / "n.sqlite"
+    scan_all(path)
+    with Store(path) as store:
+        redacted = render_markdown(build_report(store))
+        full = render_markdown(build_report(store, evidence="full"))
+    assert "without warranty" in redacted and "DISCLAIMER.md" in redacted
+    assert "Restricted: full evidence" not in redacted
+    assert "Restricted: full evidence" in full

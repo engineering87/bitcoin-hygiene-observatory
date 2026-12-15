@@ -30,20 +30,21 @@ Each entry in `rules` has `id`, `title`, `severity`, `category`, `findings` (an 
 | `distinct_s` | Distinct normalized `s` values |
 | `distinct_pubkeys` | Distinct attributed keys |
 | `unattributed` | Signatures without an attributed key |
-| `first_height`, `last_height` | Height range of the group |
+| `first_year`, `last_year` | UTC years of the first and last signature (redacted reports) |
+| `first_height`, `last_height` | Height range of the group (full evidence only, in place of the years) |
 | `schemes` | `ecdsa`, `schnorr`, or both |
 | `inputs` | Full evidence only: up to `--max-evidence` input locators (see `evidence_locators`) |
 
 ## Signature count rules (KH-SIG-001 to KH-SIG-004)
 
-`result` holds `signatures`, `first_height`, `last_height`, `by_input_type` (counts per input type), and with full evidence `sample_inputs`.
+`result` holds `signatures`, `first_year` and `last_year` (with full evidence `first_height` and `last_height` instead), `by_input_type` (counts per input type), and with full evidence `sample_inputs`.
 
 ## Other rules
 
 - KH-SIG-005: `duplicate_groups`, `signatures`.
 - KH-KEY-001: `signatures`, `distinct_keys`.
 - KH-KEY-002: `reused_keys`.
-- KH-NR-004: `signatures`, `distinct_keys`, `by_nonce` (known scalar label, counts, heights, and with full evidence `inputs`), and `compromised` (see below).
+- KH-NR-004: `signatures`, `distinct_keys`, `by_nonce` (known scalar label, counts, years or with full evidence heights and `inputs`), and `compromised` (see below).
 - KH-SIG-006: same shape as the other signature count rules.
 - KH-KEY-003: `signatures`, `distinct_keys`, `unspent_outputs`, `unspent_value_sats`, and `note`.
 - KH-KEY-004: `by_class` and `total` of burned outputs.
@@ -74,6 +75,8 @@ KH-QX-001 `tracked_unspent_by_class` entries also have `share_of_tracked_value`,
 Metric keys: `repeated_nonce`, `known_nonce`, `trivial_key`, `high_s`, `low_r`, `short_nonce`, `non_strict_der`, `sighash_none`, `sighash_single_bug`, `nonstandard_sighash`, `uncompressed_key`. Each entry has `label`, `count`, `denominator` (`all`, `ecdsa`, or `attributed`), `rate`, and `per_million`. Rates are fractions rounded to eight decimals and are `null` when the denominator is zero.
 
 `--format csv` writes `statistics.yearly`, or `statistics.monthly` with `--period month`, as one row per period, followed by the `q_` quantum readiness columns for the same period, including the exposed share of issued supply and of tracked value at the period end.
+
+In redacted reports the monthly series sets `repeated_nonce`, `known_nonce`, and `trivial_key` to `{"count": null, "rate": null, "suppressed": true}`, and their monthly CSV cells are empty; the yearly series keeps them. Redaction never changes any other figure.
 
 Monetary values are integers in satoshis. Consumers must not rely on key order inside objects.
 

@@ -167,8 +167,10 @@ def _cmd_report(args: argparse.Namespace) -> int:
     _require_db(args.db)
     if args.evidence == "full":
         print(
-            "warning: full evidence lists the inputs behind nonce findings. Read ETHICS.md "
-            "before sharing such a report.",
+            "warning: full evidence lists the inputs and block heights behind nonce findings. "
+            "Use it only for research and coordinated disclosure, never publish it while the "
+            "keys hold funds, and never use it to move funds you do not own. See ETHICS.md "
+            "and DISCLAIMER.md.",
             file=sys.stderr,
         )
     if args.resolve_txids and args.evidence != "full":

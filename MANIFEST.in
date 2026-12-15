@@ -1,4 +1,4 @@
-include CHANGELOG.md CITATION.cff ETHICS.md SECURITY.md CONTRIBUTING.md
+include CHANGELOG.md CITATION.cff ETHICS.md SECURITY.md CONTRIBUTING.md DISCLAIMER.md
 include tests/chainkit.py
 recursive-include tests/fixtures *
 recursive-include docs *.md

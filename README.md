@@ -211,6 +211,10 @@ Contributions are welcome. Development uses ruff, mypy strict, pytest with Hypot
 
 If you use the Observatory or its results in research, cite it using [CITATION.cff](CITATION.cff) and state the tool version and the covered height range.
 
+## Disclaimer
+
+The software and results are provided as is, without warranty, for research, auditing, and coordinated disclosure. They are not financial, legal, or security advice. Using them to take or attempt to take funds you do not own is prohibited and unlawful in most jurisdictions. Read [DISCLAIMER.md](DISCLAIMER.md) and [ETHICS.md](ETHICS.md) before use.
+
 ## License
 
 Code: Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Published results: CC BY 4.0, see [results/LICENSE.md](results/LICENSE.md).

@@ -7,6 +7,10 @@ licensed under the Creative Commons Attribution 4.0 International License
 You may share and adapt them for any purpose, provided that you give
 appropriate credit, link to the license, and indicate if changes were made.
 
+The results are provided as is, without warranty of any kind, and are not
+financial, legal, or security advice. Their use is subject to the terms in
+DISCLAIMER.md at the root of this repository.
+
 Suggested attribution: "Bitcoin Hygiene Observatory, run <run folder name>,
 Francesco Del Re, CC BY 4.0", with a link to this repository.
 

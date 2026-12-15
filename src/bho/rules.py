@@ -629,7 +629,44 @@ def evaluate(
     )
     exposure = _exposure(conn)
     results["KH-QX-001"] = wrap("KH-QX-001", exposure, exposure["exposed_unspent_total"]["outputs"])
-    return [results[rule.id] for rule in CATALOG]
+    ordered = [results[rule.id] for rule in CATALOG]
+    if evidence == "redacted":
+        _coarsen_heights(conn, ordered)
+    return ordered
+
+
+def _coarsen_heights(conn: sqlite3.Connection, rules: list[dict[str, Any]]) -> None:
+    """Replace exact block heights with UTC years in redacted results.
+
+    Two heights of a KH-NR-001 group name the two blocks that hold the
+    compromised signatures, which would let anyone find them in seconds.
+    Years keep the research value while leaving location work to whoever
+    indexes the chain themselves.
+    """
+    years: dict[int, int] = {}
+
+    def year(height: int | None) -> int | None:
+        if height is None:
+            return None
+        if height not in years:
+            row = conn.execute(
+                "SELECT CAST(strftime('%Y', time, 'unixepoch') AS INTEGER) FROM scanned_blocks "
+                "WHERE height = ?",
+                (height,),
+            ).fetchone()
+            years[height] = int(row[0])
+        return years[height]
+
+    def coarsen(item: dict[str, Any]) -> None:
+        if "first_height" in item:
+            item["first_year"] = year(item.pop("first_height"))
+            item["last_year"] = year(item.pop("last_height"))
+
+    for rule in rules:
+        result = rule["result"]
+        coarsen(result)
+        for item in [*result.get("groups", []), *result.get("by_nonce", [])]:
+            coarsen(item)
 
 
 def _known_labels() -> dict[bytes, str]:

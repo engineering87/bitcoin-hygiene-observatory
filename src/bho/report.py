@@ -33,6 +33,8 @@ def build_report(
         at_risk=at_risk,
     )
     statistics = compute_statistics(store.conn, nonces)
+    if evidence == "redacted":
+        _suppress_monthly_findings(statistics["monthly"])
     statistics["key_usage"] = usage
     statistics["value_at_risk"] = at_risk
     quantum = quantum_statistics(store.conn, statistics["yearly"])
@@ -59,6 +61,17 @@ def build_report(
         "quantum": quantum,
         "rules": rules,
     }
+
+
+# Rare findings whose month would narrow the search for affected signatures to a
+# few thousand blocks. Redacted reports keep them per year only.
+MONTHLY_SUPPRESSED_METRICS = ("repeated_nonce", "known_nonce", "trivial_key")
+
+
+def _suppress_monthly_findings(monthly: list[dict[str, Any]]) -> None:
+    for period in monthly:
+        for key in MONTHLY_SUPPRESSED_METRICS:
+            period["metrics"][key] = {"count": None, "rate": None, "suppressed": True}
 
 
 def resolve_locators(report: dict[str, Any], node: Any) -> int:
@@ -116,6 +129,14 @@ def _duration(days: float) -> str:
     return f"{hours * 60:.1f} minutes"
 
 
+def _span(item: dict[str, Any]) -> str:
+    """Height range in full evidence, year range in redacted reports."""
+    if "first_height" in item:
+        return f"heights {item['first_height']} to {item['last_height']}"
+    first, last = item.get("first_year"), item.get("last_year")
+    return str(first) if first == last else f"{first} to {last}"
+
+
 def _utc(timestamp: int | None) -> str:
     if timestamp is None:
         return "n/a"
@@ -148,7 +169,20 @@ def render_markdown(report: dict[str, Any]) -> str:
         "BTC with all eight decimals. Aggregates never identify a key, address, or "
         "transaction.",
         "",
+        "Provided as is, without warranty, for research, auditing, and coordinated "
+        "disclosure. Not financial, legal, or security advice. Using these results to take "
+        "funds you do not own is prohibited. See DISCLAIMER.md and ETHICS.md in the project "
+        "repository.",
+        "",
     ]
+    if report["evidence_mode"] == "full":
+        lines += [
+            "> **Restricted: full evidence.** This report lists inputs and block heights behind "
+            "findings. Share it only privately for coordinated disclosure, never publish it "
+            "while the affected keys hold funds, and never use it to move funds you do not "
+            "own.",
+            "",
+        ]
     if report["caveats"]:
         lines += ["## Caveats", "", *[f"- {c}" for c in report["caveats"]], ""]
     lines += _key_figures(report)
@@ -341,7 +375,7 @@ def _nonce_sections(report: dict[str, Any]) -> list[str]:
         lines += [f"## {rule['id']}: {rule['title']}", ""]
         if "groups" in rule["result"]:
             lines += [
-                "| Group | Occurrences | Distinct s | Keys | Unattributed | Heights | Schemes "
+                "| Group | Occurrences | Distinct s | Keys | Unattributed | When | Schemes "
                 "| Known nonce |",
                 "| --- | ---: | ---: | ---: | ---: | --- | --- | --- |",
             ]
@@ -349,18 +383,17 @@ def _nonce_sections(report: dict[str, Any]) -> list[str]:
                 lines.append(
                     f"| `{g['group_id']}` | {g['occurrences']} | {g['distinct_s']} | "
                     f"{g['distinct_pubkeys']} | {g['unattributed']} | "
-                    f"{g['first_height']} to {g['last_height']} | {', '.join(g['schemes'])} | "
+                    f"{_span(g)} | {', '.join(g['schemes'])} | "
                     f"{g['known_nonce'] or ''} |"
                 )
         else:
             lines += [
-                "| Known nonce | Signatures | Distinct keys | Heights |",
+                "| Known nonce | Signatures | Distinct keys | When |",
                 "| --- | ---: | ---: | --- |",
             ]
             for g in rule["result"]["by_nonce"]:
                 lines.append(
-                    f"| {g['nonce']} | {g['signatures']:,} | {g['distinct_keys']:,} | "
-                    f"{g['first_height']} to {g['last_height']} |"
+                    f"| {g['nonce']} | {g['signatures']:,} | {g['distinct_keys']:,} | {_span(g)} |"
                 )
         lines.append("")
     return lines

@@ -59,3 +59,13 @@ def test_gitignore_keeps_docs_and_results_tracked():
         line = line.strip()
         if line and not line.startswith("#") and "report" in line:
             assert line.startswith("/"), f"anchor '{line}' to the root"
+
+
+def test_disclaimer_is_linked_and_matches_the_licenses():
+    disclaimer = _read("DISCLAIMER.md")
+    assert "Section 7 of the Apache License 2.0" in disclaimer
+    assert "Section 8 of the Apache License 2.0" in disclaimer
+    assert "Section 5 of the Creative Commons Attribution 4.0" in disclaimer
+    for name in ("README.md", "ETHICS.md", "results/LICENSE.md", "website/index.html"):
+        assert "DISCLAIMER.md" in _read(name), name
+    assert "DISCLAIMER.md" in _read("MANIFEST.in")

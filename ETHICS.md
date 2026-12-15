@@ -28,7 +28,7 @@ A repeated nonce commitment is a public fact visible to anyone who indexes the c
 
 ## Default redaction
 
-Reports redact nonce findings by default: they show a stable group label, counts, and height ranges, but not the nonce value or the affected inputs. Redaction raises the effort needed to act on a report. It does not hide public data, because anyone who runs the tool obtains the same information.
+Reports redact nonce findings by default: they show a stable group label, counts, and the calendar years of each finding, but not the nonce value, the affected inputs, or the block heights. Rare nonce findings (repeated nonces, known nonces, trivial keys) are counted per year only, not per month, so a report never narrows the search to a few blocks. `scripts/check_results.py` rejects bundles that break these rules. Redaction raises the effort needed to act on a report. It does not hide public data, because anyone who indexes the blockchain obtains the same information.
 
 ## Using full evidence
 
@@ -39,5 +39,7 @@ Use `--evidence full` for research and coordinated disclosure only.
 - Publish aggregate statistics, trends, and affected software families rather than individual keys.
 
 ## Legal note
+
+See [DISCLAIMER.md](DISCLAIMER.md) for the terms of use, the warranty disclaimer, and the limitation of liability.
 
 Accessing funds that belong to someone else is a crime in most jurisdictions, regardless of how the key was obtained or what the intent was. Public blockchain data can still be personal data under data protection law, including the GDPR in the European Union. Assess your obligations before processing or publishing analysis at the level of individual addresses.

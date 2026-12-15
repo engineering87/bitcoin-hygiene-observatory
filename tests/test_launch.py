@@ -465,7 +465,7 @@ def test_results_checker(tmp_path):
     (bundle / "report.json").write_text(json.dumps(report))
     problems = checker.check_bundle(bundle)
     assert "report.json: checksum mismatch" in problems
-    assert "report.json contains input locators (full evidence)" in problems
+    assert any("report.json contains full evidence" in p for p in problems)
     assert checker.main(["x", str(tmp_path / "results")]) == 1
 
 
