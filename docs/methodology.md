@@ -28,6 +28,10 @@ Nonce commitments, normalized `s` values, and public keys are compared through B
 
 Every rule is a deterministic query over the census database; definitions, conditions, and known false positives are in [rules.md](rules.md). Every rate is reported with its count, its denominator (all signatures, ECDSA signatures, or attributed signatures), and a rate per million.
 
+## Signature and script hygiene
+
+Beyond the rules, the report describes the population. Nonce randomness compares the leading zero bits of every nonce commitment with what a uniform random nonce produces; a large excess at 16 bits or more points to a weak generator, and is a population signal, not a finding about any key. Multisig composition counts threshold policies by where they were revealed (bare, P2SH, P2WSH, tapscript) and flags uncompressed, duplicate, and invalid keys. Special outputs count anchors, outputs to unassigned witness versions (spendable by anyone today), and invalid version 0 programs (spendable by no one).
+
 ## Quantum exposure
 
 An unspent output counts as exposed when its public key is visible on chain: by design for P2PK, bare multisig, and Taproot, or because a spend revealed the key (P2PKH, P2WPKH) or a script containing keys (P2SH, P2WSH) that the output reuses. Outputs locked to invalid keys are burned and excluded. Shares are given against tracked unspent value and against issued supply, computed exactly from the subsidy schedule through the last scanned height (an upper bound on spendable supply). The census measures exposure; it makes no prediction about when a cryptographically relevant quantum computer will exist.

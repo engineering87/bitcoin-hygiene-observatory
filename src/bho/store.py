@@ -33,7 +33,7 @@ from . import curve
 from .extract import TxFacts
 from .sig import STANDARD_ECDSA_SIGHASH
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 
 INPUT_TYPES: tuple[str, ...] = (
     "p2pk",
@@ -159,6 +159,58 @@ CREATE TABLE IF NOT EXISTS input_coverage (
     value_sats INTEGER NOT NULL,
     PRIMARY KEY (height, cls)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS nonce_bits (
+    height     INTEGER NOT NULL,
+    scheme     TEXT    NOT NULL,
+    zero_bits  INTEGER NOT NULL,
+    signatures INTEGER NOT NULL,
+    PRIMARY KEY (height, scheme, zero_bits)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS multisig (
+    height       INTEGER NOT NULL,
+    context      TEXT    NOT NULL,
+    m            INTEGER NOT NULL,
+    n            INTEGER NOT NULL,
+    uncompressed INTEGER NOT NULL,
+    duplicate    INTEGER NOT NULL,
+    invalid      INTEGER NOT NULL,
+    occurrences  INTEGER NOT NULL,
+    PRIMARY KEY (height, context, m, n, uncompressed, duplicate, invalid)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS special_outputs (
+    txid       BLOB    NOT NULL,
+    n          INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    kind       TEXT    NOT NULL,
+    value_sats INTEGER NOT NULL,
+    PRIMARY KEY (txid, n)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS special_flows (
+    height         INTEGER NOT NULL,
+    kind           TEXT    NOT NULL,
+    created        INTEGER NOT NULL,
+    created_value  INTEGER NOT NULL,
+    spent          INTEGER NOT NULL,
+    spent_value    INTEGER NOT NULL,
+    PRIMARY KEY (height, kind)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS coinbase_outputs (
+    height     INTEGER NOT NULL,
+    cls        TEXT    NOT NULL,
+    exposed    INTEGER NOT NULL,
+    outputs    INTEGER NOT NULL,
+    value_sats INTEGER NOT NULL,
+    PRIMARY KEY (height, cls, exposed)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS spend_age (
+    height     INTEGER NOT NULL,
+    measure    TEXT    NOT NULL,
+    cls        TEXT    NOT NULL,
+    bucket     INTEGER NOT NULL,
+    outputs    INTEGER NOT NULL,
+    value_sats INTEGER NOT NULL,
+    PRIMARY KEY (height, measure, cls, bucket)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS output_creation (
     height             INTEGER NOT NULL,
     cls                TEXT    NOT NULL,
@@ -229,6 +281,40 @@ class BlockRows:
     revealed_key_hashes: list[tuple[bytes, bytes | None]] = field(default_factory=list)
     revealed_script_hashes: list[tuple[bytes, bytes | None]] = field(default_factory=list)
     coverage: list[tuple[Any, ...]] = field(default_factory=list)
+    nonce_bits: list[tuple[Any, ...]] = field(default_factory=list)
+    multisig: list[tuple[Any, ...]] = field(default_factory=list)
+    special_created: list[tuple[bytes, int, str, int]] = field(default_factory=list)
+    special_spent: list[tuple[bytes, int]] = field(default_factory=list)
+
+
+NONCE_BITS_CAP = 32  # leading zero bits counted up to this value; 32 means 32 or more
+
+# Age buckets in blocks (144 blocks a day on average): (label, lowest age).
+SPEND_AGE_BUCKETS = (
+    ("under 1 hour", 0),
+    ("1 hour to 1 day", 6),
+    ("1 day to 1 week", 144),
+    ("1 week to 1 month", 1008),
+    ("1 month to 1 year", 4320),
+    ("1 to 5 years", 52560),
+    ("5 to 10 years", 262800),
+    ("10 years or more", 525600),
+)
+
+
+def age_bucket(blocks: int) -> int:
+    """Index into SPEND_AGE_BUCKETS for an age measured in blocks."""
+    index = 0
+    for i, (_, low) in enumerate(SPEND_AGE_BUCKETS):
+        if blocks >= low:
+            index = i
+    return index
+
+
+def leading_zero_bits(nonce: bytes) -> int:
+    """Leading zero bits of a 32-byte nonce commitment, capped at NONCE_BITS_CAP."""
+    value = int.from_bytes(nonce, "big")
+    return min(len(nonce) * 8 - value.bit_length(), NONCE_BITS_CAP)
 
 
 def block_rows(height: int, block_hash: str, block_time: int, facts: TxFacts) -> BlockRows:
@@ -304,6 +390,14 @@ def block_rows(height: int, block_hash: str, block_time: int, facts: TxFacts) ->
 
     rows.revealed_key_hashes = with_keys(facts.revealed_key_hashes)
     rows.revealed_script_hashes = with_keys(facts.revealed_script_hashes)
+    bits: dict[tuple[str, int], int] = {}
+    for r in facts.signatures:
+        key = (r.signature.scheme, leading_zero_bits(r.signature.nonce))
+        bits[key] = bits.get(key, 0) + 1
+    rows.nonce_bits = [(height, scheme, z, n) for (scheme, z), n in bits.items()]
+    rows.multisig = [(height, *key, n) for key, n in facts.multisig.items()]
+    rows.special_created = list(facts.special_created)
+    rows.special_spent = list(facts.special_spent)
     return rows
 
 
@@ -405,6 +499,19 @@ class Store:
         row = c.execute(f"SELECT 1 FROM {table} WHERE {column} = ?", (key,)).fetchone()
         return row is not None
 
+    def _first_reveal(self, c: sqlite3.Connection, cls: str, key: bytes | None) -> int | None:
+        """Height where a key or script hash was first revealed, if it was."""
+        if key is None:
+            return None
+        if cls in KEY_HASH_CLASSES:
+            table, column = "revealed_key_hashes", "key_hash"
+        elif cls in SCRIPT_HASH_CLASSES:
+            table, column = "revealed_script_hashes", "script_hash"
+        else:
+            return None
+        row = c.execute(f"SELECT first_height FROM {table} WHERE {column} = ?", (key,)).fetchone()
+        return None if row is None else int(row[0])
+
     def _snapshot_if_new_period(self, c: sqlite3.Connection, rows: BlockRows) -> None:
         """Copy the exposure totals when a block opens a new calendar month.
 
@@ -439,6 +546,9 @@ class Store:
         totals: dict[tuple[str, int], list[int]] = {}
         flows: dict[str, list[int]] = {}
         created: dict[str, list[int]] = {}
+        coinbase: dict[tuple[str, int], list[int]] = {}
+        ages: dict[tuple[str, str, int], list[int]] = {}
+        special: dict[str, list[int]] = {}
 
         def bump(table: dict[Any, list[int]], key: Any, size: int, *values: int) -> None:
             entry = table.setdefault(key, [0] * size)
@@ -470,20 +580,41 @@ class Store:
                     continue  # duplicate outpoint (BIP30): the first one stays
                 bump(created, cls, 4, 1, value, exposed, value * exposed)
                 bump(totals, (cls, exposed), 2, 1, value)
+                if flags & OUTPUT_COINBASE:
+                    bump(coinbase, (cls, exposed), 2, 1, value)
                 if exposed:
                     bump(flows, cause, 2, 1, value)
             for txid, n in rows.spends:
                 gone = c.execute(
                     "DELETE FROM outputs WHERE txid = ? AND n = ? "
-                    "RETURNING cls, value_sats, exposed",
+                    "RETURNING cls, value_sats, exposed, height, key",
                     (txid, n),
                 ).fetchone()
                 if gone is None:
                     continue
-                cls, value, exposed = gone
+                cls, value, exposed, born, key = gone
                 bump(totals, (cls, exposed), 2, -1, -value)
+                bump(ages, ("age", cls, age_bucket(rows.height - born)), 2, 1, value)
                 if exposed:
                     bump(flows, "spent_exposed", 2, 1, value)
+                    since = max(born, self._first_reveal(c, cls, key) or born)
+                    bump(ages, ("exposed", cls, age_bucket(rows.height - since)), 2, 1, value)
+            for txid, n, kind, value in rows.special_created:
+                cur = c.execute(
+                    "INSERT OR IGNORE INTO special_outputs (txid, n, height, kind, value_sats) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (txid, n, rows.height, kind, value),
+                )
+                if cur.rowcount == 1:
+                    bump(special, kind, 4, 1, value, 0, 0)
+            for txid, n in rows.special_spent:
+                gone = c.execute(
+                    "DELETE FROM special_outputs WHERE txid = ? AND n = ? "
+                    "RETURNING kind, value_sats",
+                    (txid, n),
+                ).fetchone()
+                if gone is not None:
+                    bump(special, gone[0], 4, 0, 0, 1, gone[1])
             for table, column, classes, hashes in (
                 ("revealed_key_hashes", "key_hash", KEY_HASH_CLASSES, rows.revealed_key_hashes),
                 (
@@ -538,6 +669,31 @@ class Store:
                 "INSERT INTO input_coverage (height, cls, inputs, signed, value_sats) "
                 "VALUES (?, ?, ?, ?, ?)",
                 rows.coverage,
+            )
+            c.executemany(
+                "INSERT INTO nonce_bits (height, scheme, zero_bits, signatures) "
+                "VALUES (?, ?, ?, ?)",
+                rows.nonce_bits,
+            )
+            c.executemany(
+                "INSERT INTO multisig (height, context, m, n, uncompressed, duplicate, invalid, "
+                "occurrences) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                rows.multisig,
+            )
+            c.executemany(
+                "INSERT INTO special_flows (height, kind, created, created_value, spent, "
+                "spent_value) VALUES (?, ?, ?, ?, ?, ?)",
+                [(rows.height, kind, *vals) for kind, vals in special.items()],
+            )
+            c.executemany(
+                "INSERT INTO coinbase_outputs (height, cls, exposed, outputs, value_sats) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(rows.height, cls, exp, *vals) for (cls, exp), vals in coinbase.items()],
+            )
+            c.executemany(
+                "INSERT INTO spend_age (height, measure, cls, bucket, outputs, value_sats) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [(rows.height, *key, *vals) for key, vals in ages.items()],
             )
             c.execute(
                 "INSERT INTO scanned_blocks (height, hash, time, transactions, inputs) "

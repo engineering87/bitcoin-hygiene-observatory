@@ -417,7 +417,7 @@ def test_site_from_bundles(tmp_path):
     index = (site / "index.html").read_text()
     page = (site / "regtest-0-3-2026-12-14" / "index.html").read_text()
     assert "regtest-0-3-2026-12-14/" in index and "badge pass" in index
-    assert page.count("<svg") == 6 and "Quantum exposure" in page
+    assert page.count("<svg") == 7 and "Quantum exposure" in page and "Multisig composition" in page
     assert (site / "regtest-0-3-2026-12-14" / "SHA256SUMS").is_file()
 
     class Checker(HTMLParser):

@@ -214,3 +214,93 @@ def single_key_witness_script(script: bytes) -> bytes | None:
     if c.cls is OutputClass.P2PK:
         return c.key
     return None
+
+
+OP_NUMEQUAL = 0x9C
+OP_NUMEQUALVERIFY = 0x9D
+ANCHOR_PROGRAM = bytes.fromhex("4e73")  # pay-to-anchor (P2A), Bitcoin Core 28
+
+
+@dataclass(frozen=True)
+class Multisig:
+    """An m-of-n multisig policy found in a script. Keys are as pushed."""
+
+    required: int
+    keys: tuple[bytes, ...]
+
+
+def witness_program(script: bytes) -> tuple[int, bytes] | None:
+    """Return (version, program) for a segwit output script (BIP141), else ``None``."""
+    if not 4 <= len(script) <= 42:
+        return None
+    if script[0] != OP_0 and not OP_1 <= script[0] <= OP_16:
+        return None
+    if script[1] != len(script) - 2:
+        return None
+    version = 0 if script[0] == OP_0 else script[0] - OP_1 + 1
+    return version, script[2:]
+
+
+def special_output(script: bytes) -> str | None:
+    """Kinds of segwit outputs that the tracked classes do not cover.
+
+    - ``anchor``: pay-to-anchor (witness v1, program 0x4e73), spendable by anyone
+      by design so a fee can be attached later.
+    - ``witness_future``: witness v2 to v16, or v1 with a program that is not 32
+      bytes. Current rules let anyone spend these; only a future soft fork that
+      gives the version a meaning would protect them.
+    - ``witness_v0_invalid``: witness v0 with a program that is neither 20 nor 32
+      bytes. No witness can satisfy it, so the value is unspendable.
+    """
+    found = witness_program(script)
+    if found is None:
+        return None
+    version, program = found
+    if version == 0:
+        return None if len(program) in (20, 32) else "witness_v0_invalid"
+    if version == 1:
+        if program == ANCHOR_PROGRAM:
+            return "anchor"
+        return None if len(program) == 32 else "witness_future"
+    return "witness_future"
+
+
+def _number(op: Op) -> int | None:
+    """A small integer from OP_1..OP_16 or a minimal one-byte push."""
+    if op.data is None:
+        return _small_int(op.opcode)
+    if len(op.data) == 1 and 0 < op.data[0] < 0x80:
+        return op.data[0]
+    return None
+
+
+def multisig_policy(script: bytes) -> Multisig | None:
+    """Find a multisig policy: OP_CHECKMULTISIG templates and tapscript CHECKSIGADD.
+
+    The tapscript form (BIP342) is ``<k1> CHECKSIG <k2> CHECKSIGADD ... <m> NUMEQUAL``.
+    """
+    c = classify(script)
+    if c.cls is OutputClass.P2MS:
+        return Multisig(c.required, c.pubkeys)
+    ops = decode(script)
+    if ops is None or len(ops) < 4:
+        return None
+    last = ops[-1]
+    if last.data is not None or last.opcode not in (OP_NUMEQUAL, OP_NUMEQUALVERIFY):
+        return None
+    required = _number(ops[-2])
+    body = ops[:-2]
+    if required is None or len(body) < 2 or len(body) % 2:
+        return None
+    keys: list[bytes] = []
+    for i in range(0, len(body), 2):
+        key, check = body[i], body[i + 1]
+        expected = OP_CHECKSIG if i == 0 else OP_CHECKSIGADD
+        if key.data is None or len(key.data) != 32 or check.data is not None:
+            return None
+        if check.opcode != expected:
+            return None
+        keys.append(key.data)
+    if not 1 <= required <= len(keys):
+        return None
+    return Multisig(required, tuple(keys))

@@ -110,6 +110,8 @@ Implemented in database schema 5 and report schema 5, extended in schema 6:
 
 Multisig thresholds needed no extra data: a bare multisig output or a revealed multisig script shows all its keys at once. Schema 6 links every revealed key hash and single-key script hash to the key that revealed it, so concentration counts real keys across P2PK, Taproot, P2PKH, P2WPKH, and single-key P2SH outputs, and the exposure age table measures how long keys have been public. The same link gives the value still held by keys whose private key is publicly computable (classical risk, reported beside quantum risk).
 
+Schema 7 adds three views that bear on migration. Mining rewards measure how much of each year's new supply was exposed the moment it was paid, by design or because the miner sent it to a key already public. Holding time measures how long exposed value stayed exposed before it moved, which is the window an attacker with a CRQC would have had. Dust and uneconomical outputs measure exposed value that is worth less than the fee to move it, so it is unlikely to migrate under any plan that relies on owners spending.
+
 Databases from earlier schema versions must be rebuilt with a new scan.
 
 ## 6. Ethics

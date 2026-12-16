@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from . import __version__, security
+from . import __version__, hygiene, security
 from .quantum import quantum_statistics
 from .rules import classify_nonces, evaluate
 from .stats import SIGNATURE_METRICS, compute_statistics
 from .store import SCHEMA_VERSION, Store
 
-REPORT_SCHEMA_VERSION = "6"
+REPORT_SCHEMA_VERSION = "7"
 
 
 def build_report(
@@ -37,6 +37,12 @@ def build_report(
         _suppress_monthly_findings(statistics["monthly"])
     statistics["key_usage"] = usage
     statistics["value_at_risk"] = at_risk
+    statistics["nonce_randomness"] = hygiene.nonce_randomness(store.conn)
+    statistics["multisig"] = hygiene.multisig_composition(store.conn)
+    statistics["special_outputs"] = hygiene.special_outputs(store.conn)
+    statistics["mining_rewards"] = hygiene.mining_rewards(store.conn)
+    statistics["holding_time"] = hygiene.holding_time(store.conn)
+    statistics["dust"] = hygiene.dust(store.conn)
     quantum = quantum_statistics(store.conn, statistics["yearly"])
     quantum["exposure_age"] = security.exposure_age(store.conn)
     caveats = []
@@ -221,8 +227,14 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += _nonce_sections(report)
     lines += _risk_section(stats["value_at_risk"])
     lines += _usage_section(stats["key_usage"])
+    lines += _nonce_randomness_section(stats["nonce_randomness"])
+    lines += _multisig_section(stats["multisig"])
+    lines += _special_section(stats["special_outputs"])
     lines += _quantum_section(_rule(report, "KH-QX-001")["result"])
     lines += _readiness_section(report["quantum"])
+    lines += _mining_section(stats["mining_rewards"])
+    lines += _holding_section(stats["holding_time"])
+    lines += _dust_section(stats["dust"])
     lines += _yearly_table(stats["yearly"])
     lines += _yearly_rates(stats["yearly"])
     lines += _yearly_types(stats["yearly"])
@@ -307,6 +319,137 @@ def _risk_section(risk: dict[str, Any]) -> list[str]:
             lines.append(f"| {cls} | {c['outputs']:,} | {_btc(c['value_sats'])} |")
         lines.append("")
     return [*lines, f"_{risk['note']}_", ""]
+
+
+def _nonce_randomness_section(nr: dict[str, Any]) -> list[str]:
+    lines = [
+        "## Nonce randomness",
+        "",
+        "Leading zero bits of every nonce commitment, against a uniform random nonce. Small or "
+        "biased nonces leak keys to lattice attacks even without reuse, so counts well above "
+        "the expectation point at weak signers. ECDSA is tested on signatures whose r is "
+        "already below 2^255, which removes the effect of low-R grinding.",
+        "",
+    ]
+    if not nr["by_scheme"]:
+        return [*lines, "No signatures.", ""]
+    lines += [
+        "| Scheme | At least | Observed | Expected | Ratio | z score |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for scheme, data in nr["by_scheme"].items():
+        for t in data["tests"]:
+            ratio = "n/a" if t["ratio"] is None else f"{t['ratio']:,.2f}"
+            z = "n/a" if t["z_score"] is None else f"{t['z_score']:,.1f}"
+            lines.append(
+                f"| {scheme} | {t['at_least_zero_bits']} bits | {t['observed']:,} | "
+                f"{t['expected']:,.2f} | {ratio} | {z} |"
+            )
+    return [*lines, "", f"_{nr['note']}_", ""]
+
+
+def _multisig_section(ms: dict[str, Any]) -> list[str]:
+    lines = ["## Multisig composition", ""]
+    if not ms["by_context"]:
+        return [*lines, "No multisig policies found.", ""]
+    lines += [
+        "| Where | Occurrences | 1-of-1 | 1-of-many | Uncompressed key | Duplicate key | "
+        "Invalid key | Most common policies |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for context, c in ms["by_context"].items():
+        common = ", ".join(
+            f"{p['policy']} ({format_percent(p['share'], 1)})" for p in c["by_policy"][:3]
+        )
+        lines.append(
+            f"| {context} | {c['occurrences']:,} | {c['one_of_one']:,} | {c['one_of_many']:,} | "
+            f"{c['with_uncompressed_key']:,} | {c['with_duplicate_key']:,} | "
+            f"{c['with_invalid_key']:,} | {common} |"
+        )
+    return [*lines, "", f"_{ms['note']}_", ""]
+
+
+def _special_section(sp: dict[str, Any]) -> list[str]:
+    lines = ["## Outputs left to anyone or to no one", ""]
+    if not sp["by_kind"]:
+        return [*lines, "No anchor, future witness version, or invalid witness v0 outputs.", ""]
+    lines += [
+        "| Kind | Created | Created value | Spent | Unspent | Unspent value |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for k in sp["by_kind"].values():
+        lines.append(
+            f"| {k['definition']} | {k['created_outputs']:,} | {_btc(k['created_value_sats'])} | "
+            f"{k['spent_outputs']:,} | {k['unspent_outputs']:,} | "
+            f"{_btc(k['unspent_value_sats'])} |"
+        )
+    return [*lines, "", f"_{sp['note']}_", ""]
+
+
+def _mining_section(mr: dict[str, Any]) -> list[str]:
+    lines = [
+        "### Mining rewards",
+        "",
+        f"{_btc(mr['exposed_value_sats'])} of {_btc(mr['value_sats'])} paid in coinbase outputs "
+        f"({format_percent(mr['exposed_share'])}) went to keys that were exposed when paid.",
+        "",
+    ]
+    if mr["yearly"]:
+        lines += [
+            "| Year | Coinbase value | Exposed | Exposed by design | Sent to revealed keys |",
+            "| --- | ---: | ---: | ---: | ---: |",
+        ]
+        for y in mr["yearly"]:
+            lines.append(
+                f"| {y['period']} | {_btc(y['value_sats'])} | "
+                f"{format_percent(y['exposed_share'])} | "
+                f"{_btc(y['exposed_by_design_value_sats'])} | "
+                f"{_btc(y['sent_to_revealed_keys_value_sats'])} |"
+            )
+    return [*lines, "", f"_{mr['note']}_", ""]
+
+
+def _holding_section(ht: dict[str, Any]) -> list[str]:
+    lines = [
+        "### How long value waits before it moves",
+        "",
+        "Age of tracked outputs when spent, and, for outputs that were exposed when spent, how "
+        "long their key had been public. Exposed value that moves quickly leaves a short window "
+        "for a long-range attack; exposed value that sits for years leaves a long one.",
+        "",
+        "| Age | Spent outputs | Value | Exposed for | Exposed outputs | Exposed value |",
+        "| --- | ---: | ---: | --- | ---: | ---: |",
+    ]
+    for a, e in zip(ht["age_at_spend"], ht["exposed_before_spend"], strict=True):
+        lines.append(
+            f"| {a['age']} | {a['outputs']:,} | {_btc(a['value_sats'])} | {e['exposed_for']} | "
+            f"{e['outputs']:,} | {_btc(e['value_sats'])} |"
+        )
+    return [*lines, "", f"_{ht['note']}_", ""]
+
+
+def _dust_section(dust: dict[str, Any]) -> list[str]:
+    lines = [
+        "### Dust and uneconomical outputs",
+        "",
+        "Unspent outputs worth less than the fee to spend them. They are unlikely to move, so "
+        "exposed ones among them are unlikely ever to migrate.",
+        "",
+        "| Threshold | Outputs | Value | Exposed outputs | Exposed value |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    labels = {
+        "dust": "Dust (Bitcoin Core rule, 3 sat/vB)",
+        "uneconomical_at_10_sat_per_vb": "Worth less than spending at 10 sat/vB",
+        "uneconomical_at_50_sat_per_vb": "Worth less than spending at 50 sat/vB",
+    }
+    for name, label in labels.items():
+        t = dust[name]["total"]
+        lines.append(
+            f"| {label} | {t['outputs']:,} | {_btc(t['value_sats'])} | {t['exposed_outputs']:,} | "
+            f"{_btc(t['exposed_value_sats'])} |"
+        )
+    return [*lines, "", f"_{dust['note']}_", ""]
 
 
 def _usage_section(usage: dict[str, Any]) -> list[str]:

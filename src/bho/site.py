@@ -274,7 +274,110 @@ def _keys(stats: dict[str, Any]) -> list[str]:
     ]
 
 
-def _readiness(q: dict[str, Any] | None, unit: str = "year") -> list[str]:
+def _script_hygiene(stats: dict[str, Any]) -> list[str]:
+    """Nonce randomness, multisig, and special outputs; schema 7 reports only."""
+    if "nonce_randomness" not in stats:
+        return []
+    nonce_rows = [
+        [
+            _e(scheme),
+            f"{t['at_least_zero_bits']} bits",
+            f"{t['observed']:,}",
+            f"{t['expected']:,.2f}",
+            "n/a" if t["z_score"] is None else f"{t['z_score']:,.1f}",
+        ]
+        for scheme, data in stats["nonce_randomness"]["by_scheme"].items()
+        for t in data["tests"]
+    ]
+    multisig_rows = [
+        [
+            _e(context),
+            f"{c['occurrences']:,}",
+            f"{c['with_uncompressed_key']:,}",
+            f"{c['with_duplicate_key']:,}",
+            f"{c['with_invalid_key']:,}",
+        ]
+        for context, c in stats["multisig"]["by_context"].items()
+    ]
+    special_rows = [
+        [_e(kind), f"{k['unspent_outputs']:,}", _btc(k["unspent_value_sats"])]
+        for kind, k in stats["special_outputs"]["by_kind"].items()
+    ]
+    return [
+        "<h2>Signatures and scripts</h2>",
+        '<div class="grid">',
+        _panel(
+            "Nonce randomness",
+            _table(
+                ["Scheme", "At least", "Observed", "Expected", "z score"], nonce_rows, {2, 3, 4}
+            ),
+            "Leading zero bits of nonce commitments against a uniform random nonce.",
+        ),
+        _panel(
+            "Multisig composition",
+            _table(
+                ["Where", "Policies", "Uncompressed key", "Duplicate key", "Invalid key"],
+                multisig_rows or [["none", "0", "0", "0", "0"]],
+                {1, 2, 3, 4},
+            ),
+        ),
+        _panel(
+            "Outputs left to anyone or to no one",
+            _table(
+                ["Kind", "Unspent", "Unspent value"],
+                special_rows or [["none", "0", _btc(0)]],
+                {1, 2},
+            ),
+            stats["special_outputs"]["note"],
+        ),
+        "</div>",
+    ]
+
+
+def _readiness_extras(stats: dict[str, Any]) -> list[str]:
+    """Mining rewards and dust panels inside quantum readiness (schema 7)."""
+    if "mining_rewards" not in stats:
+        return []
+    mining = stats["mining_rewards"]["yearly"]
+    dust = stats["dust"]
+    labels = {
+        "dust": "Dust (3 sat/vB rule)",
+        "uneconomical_at_10_sat_per_vb": "Below spending cost at 10 sat/vB",
+        "uneconomical_at_50_sat_per_vb": "Below spending cost at 50 sat/vB",
+    }
+    return [
+        _panel(
+            "Mining rewards exposed when paid",
+            chart(
+                [y["period"] for y in mining],
+                {
+                    "Exposed": [y["exposed_share"] for y in mining],
+                    "Sent to revealed keys": [y["sent_to_revealed_keys_share"] for y in mining],
+                },
+                percent=True,
+            ),
+        ),
+        _panel(
+            "Dust and uneconomical outputs",
+            _table(
+                ["Threshold", "Outputs", "Exposed value"],
+                [
+                    [
+                        label,
+                        f"{dust[name]['total']['outputs']:,}",
+                        _btc(dust[name]["total"]["exposed_value_sats"]),
+                    ]
+                    for name, label in labels.items()
+                ],
+                {1, 2},
+            ),
+        ),
+    ]
+
+
+def _readiness(
+    q: dict[str, Any] | None, unit: str = "year", stats: dict[str, Any] | None = None
+) -> list[str]:
     """Quantum readiness panels; reports older than schema 5 have none."""
     if not q:
         return []
@@ -359,6 +462,7 @@ def _readiness(q: dict[str, Any] | None, unit: str = "year") -> list[str]:
                 numeric={1, 2},
             ),
         ),
+        *_readiness_extras(stats or {}),
         "</div>",
     ]
 
@@ -527,7 +631,8 @@ def run_page(report: dict[str, Any], manifest: dict[str, Any]) -> str:
         ),
         "</div>",
         *_keys(stats),
-        *_readiness(report.get("quantum"), unit),
+        *_script_hygiene(stats),
+        *_readiness(report.get("quantum"), unit, stats),
         "<h2>Rules</h2>",
         _table(
             ["Rule", "Severity", "Title", "Findings"],

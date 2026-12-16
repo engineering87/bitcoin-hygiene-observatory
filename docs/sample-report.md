@@ -164,6 +164,31 @@ _Keys are matched to unspent P2PK and Taproot outputs directly, and to P2PKH, P2
 | 101 to 1,000 | 0 | 0.00% | 0 | 0.00% |
 | more than 1,000 | 0 | 0.00% | 0 | 0.00% |
 
+## Nonce randomness
+
+Leading zero bits of every nonce commitment, against a uniform random nonce. Small or biased nonces leak keys to lattice attacks even without reuse, so counts well above the expectation point at weak signers. ECDSA is tested on signatures whose r is already below 2^255, which removes the effect of low-R grinding.
+
+| Scheme | At least | Observed | Expected | Ratio | z score |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ecdsa | 8 bits | 0 | 0.03 | 0.00 | -0.2 |
+| ecdsa | 16 bits | 0 | 0.00 | 0.00 | -0.0 |
+| ecdsa | 24 bits | 0 | 0.00 | 0.00 | -0.0 |
+| ecdsa | 32 bits | 0 | 0.00 | 0.00 | -0.0 |
+| schnorr | 8 bits | 0 | 0.00 | 0.00 | -0.1 |
+| schnorr | 16 bits | 0 | 0.00 | 0.00 | -0.0 |
+| schnorr | 24 bits | 0 | 0.00 | 0.00 | -0.0 |
+| schnorr | 32 bits | 0 | 0.00 | 0.00 | -0.0 |
+
+_Zero bits are counted up to 32; the last bucket means 32 or more. Known nonces (KH-NR-004, such as k = 1/2) fall in it. A z score above about 4 is very unlikely by chance._
+
+## Multisig composition
+
+No multisig policies found.
+
+## Outputs left to anyone or to no one
+
+No anchor, future witness version, or invalid witness v0 outputs.
+
 ## Quantum exposure (KH-QX-001)
 
 Unspent value whose public key is already visible on chain. A cryptographically relevant quantum computer could derive those keys; value behind an unrevealed hash would stay protected until it is spent.
@@ -332,6 +357,45 @@ Cost of spending a post-quantum output afterwards (one input, two outputs):
 | SLH-DSA-128s | 32 B | 7,856 B | 2,013.5 | 473 | 7.7% |
 
 _Capacity estimate, not a forecast. Migration spends legacy inputs into small post-quantum outputs (a 32 byte witness program, as in BIP-360 P2MR); post-quantum signature sizes matter when those outputs are spent later, which the spend cost table shows. 'Inputs only' assumes ideal consolidation._
+
+### Mining rewards
+
+26.00000000 BTC of 78.00000000 BTC paid in coinbase outputs (33.33%) went to keys that were exposed when paid.
+
+| Year | Coinbase value | Exposed | Exposed by design | Sent to revealed keys |
+| --- | ---: | ---: | ---: | ---: |
+| 2016 | 78.00000000 BTC | 33.33% | 26.00000000 BTC | 0.00000000 BTC |
+
+_Exposed at creation: paid to P2PK, bare multisig, or Taproot, or to a key or script hash that an earlier spend had revealed. Pools that pay rewards again and again to one P2PKH address show up in the second group._
+
+### How long value waits before it moves
+
+Age of tracked outputs when spent, and, for outputs that were exposed when spent, how long their key had been public. Exposed value that moves quickly leaves a short window for a long-range attack; exposed value that sits for years leaves a long one.
+
+| Age | Spent outputs | Value | Exposed for | Exposed outputs | Exposed value |
+| --- | ---: | ---: | --- | ---: | ---: |
+| under 1 hour | 5 | 102.00000000 BTC | under 1 hour | 2 | 11.00000000 BTC |
+| 1 hour to 1 day | 0 | 0.00000000 BTC | 1 hour to 1 day | 0 | 0.00000000 BTC |
+| 1 day to 1 week | 0 | 0.00000000 BTC | 1 day to 1 week | 0 | 0.00000000 BTC |
+| 1 week to 1 month | 0 | 0.00000000 BTC | 1 week to 1 month | 0 | 0.00000000 BTC |
+| 1 month to 1 year | 0 | 0.00000000 BTC | 1 month to 1 year | 0 | 0.00000000 BTC |
+| 1 to 5 years | 0 | 0.00000000 BTC | 1 to 5 years | 0 | 0.00000000 BTC |
+| 5 to 10 years | 0 | 0.00000000 BTC | 5 to 10 years | 0 | 0.00000000 BTC |
+| 10 years or more | 0 | 0.00000000 BTC | 10 years or more | 0 | 0.00000000 BTC |
+
+_Ages are counted in blocks, at 144 blocks a day, so bucket edges are approximate._
+
+### Dust and uneconomical outputs
+
+Unspent outputs worth less than the fee to spend them. They are unlikely to move, so exposed ones among them are unlikely ever to migrate.
+
+| Threshold | Outputs | Value | Exposed outputs | Exposed value |
+| --- | ---: | ---: | ---: | ---: |
+| Dust (Bitcoin Core rule, 3 sat/vB) | 0 | 0.00000000 BTC | 0 | 0.00000000 BTC |
+| Worth less than spending at 10 sat/vB | 0 | 0.00000000 BTC | 0 | 0.00000000 BTC |
+| Worth less than spending at 50 sat/vB | 0 | 0.00000000 BTC | 0 | 0.00000000 BTC |
+
+_Dust follows the Bitcoin Core rule at 3 sat/vB; bare multisig uses a 1-of-3 compressed script as an estimate. Uneconomical means the output is worth less than the fee to spend it at that rate. Such outputs are unlikely to move, so exposed ones among them are unlikely ever to migrate to post-quantum outputs._
 
 ## Yearly series
 

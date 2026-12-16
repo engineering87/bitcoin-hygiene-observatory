@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Database and report schema 7: nonce randomness (leading zero bits against a uniform nonce, by scheme and year), multisig composition (bare, P2SH, P2WSH, and tapscript policies with uncompressed, duplicate, and invalid keys), anchor and future witness outputs, mining rewards exposed when paid, holding time and exposure time before spend, and dust and uneconomical outputs. Matching report sections, dashboard panels, and report invariants. Schema 7 needs a fresh scan.
 - Contiguous, resumable block scanning from Bitcoin Core with a reorg guard, parallel worker processes, and RPC retries with backoff.
 - Refusal to scan pruned or still syncing nodes, and a hard failure on inputs without prevout data.
 - Compact storage for full history scans: hashed identifiers, height and position locators, delete-on-spend outputs, and deferred covering indexes.

@@ -137,6 +137,47 @@ def check(report: dict[str, Any]) -> list[str]:
         "value at risk total counts more keys than its sources",
     )
 
+    # Schema 7 statistics (absent from older reports).
+    if "nonce_randomness" in stats:
+        nonce_total = sum(d["signatures"] for d in stats["nonce_randomness"]["by_scheme"].values())
+        expect(nonce_total == sigs, f"nonce histogram counts {nonce_total} signatures, not {sigs}")
+        spent_exposed = sum(f["spent_exposed_value_sats"] for f in quantum["flows"]["monthly"])
+        waited = sum(e["value_sats"] for e in stats["holding_time"]["exposed_before_spend"])
+        expect(
+            waited == spent_exposed,
+            f"exposed value spent: holding time {waited}, exposure flows {spent_exposed}",
+        )
+        for kind, k in stats["special_outputs"]["by_kind"].items():
+            expect(
+                k["created_outputs"] - k["spent_outputs"] == k["unspent_outputs"]
+                and k["created_value_sats"] - k["spent_value_sats"] == k["unspent_value_sats"],
+                f"special outputs {kind}: created minus spent differs from unspent",
+            )
+        mining = stats["mining_rewards"]
+        expect(
+            sum(y["value_sats"] for y in mining["yearly"]) == mining["value_sats"],
+            "mining rewards: yearly values do not add up",
+        )
+        ms = stats["multisig"]
+        expect(
+            sum(y["occurrences"] for y in ms["yearly"])
+            == sum(c["occurrences"] for c in ms["by_context"].values()),
+            "multisig: yearly occurrences do not add up",
+        )
+        dust = stats["dust"]
+        low, high = (
+            dust["uneconomical_at_10_sat_per_vb"]["total"],
+            dust["uneconomical_at_50_sat_per_vb"]["total"],
+        )
+        expect(
+            low["outputs"] <= high["outputs"]
+            and dust["dust"]["total"]["outputs"] <= high["outputs"],
+            "dust thresholds are not monotonic",
+        )
+        expect(
+            high["value_sats"] <= tracked["value_sats"], "uneconomical value exceeds tracked value"
+        )
+
     # Redaction.
     if report["evidence_mode"] == "redacted":
         text = json.dumps(report["rules"])

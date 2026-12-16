@@ -78,6 +78,11 @@ class TxFacts:
     inputs: int = 0
     # prevout class -> [inputs, inputs with an extracted signature, value spent]
     coverage: dict[str, list[int]] = field(default_factory=dict)
+    # (context, m, n, uncompressed, duplicate, invalid) -> occurrences
+    multisig: dict[tuple[str, int, int, int, int, int], int] = field(default_factory=dict)
+    # Anchors, future witness versions, invalid v0 programs (script.special_output)
+    special_created: list[tuple[bytes, int, str, int]] = field(default_factory=list)
+    special_spent: list[tuple[bytes, int]] = field(default_factory=list)
 
     def count_input(self, cls: str, signed: bool, value_sats: int = 0) -> None:
         entry = self.coverage.setdefault(cls, [0, 0, 0])
@@ -92,6 +97,10 @@ class TxFacts:
         self.revealed_key_hashes.extend(other.revealed_key_hashes)
         self.revealed_script_hashes.extend(other.revealed_script_hashes)
         self.hash_keys.update(other.hash_keys)
+        for key, n in other.multisig.items():
+            self.multisig[key] = self.multisig.get(key, 0) + n
+        self.special_created.extend(other.special_created)
+        self.special_spent.extend(other.special_spent)
         self.transactions += other.transactions
         self.inputs += other.inputs
         for cls, (n, signed, value) in other.coverage.items():
@@ -115,6 +124,27 @@ def _strip_annex(witness: list[bytes]) -> list[bytes]:
     if len(witness) >= 2 and witness[-1][:1] == b"\x50":
         return witness[:-1]
     return witness
+
+
+MULTISIG_CONTEXTS = ("bare", "p2sh", "p2wsh", "tapscript")
+
+
+def record_multisig(tx: TxFacts, context: str, policy: sc.Multisig) -> None:
+    """Count one multisig policy with its key hygiene, by where it was seen.
+
+    ``duplicate`` compares keys by x coordinate, so one key pushed compressed
+    and uncompressed counts as a duplicate. Only flags and sizes are kept.
+    """
+    xs = [curve.key_x(k) for k in policy.keys]
+    key = (
+        context,
+        policy.required,
+        len(policy.keys),
+        int(any(len(k) == 65 for k in policy.keys)),
+        int(len({x for x in xs if x is not None}) < len(xs)),
+        int(not all(curve.is_valid_pubkey(k) for k in policy.keys)),
+    )
+    tx.multisig[key] = tx.multisig.get(key, 0) + 1
 
 
 def _reveals_keys(script: bytes) -> bool:
@@ -180,6 +210,9 @@ def _witness_script_input(col: _Collector, witness: list[bytes], input_type: str
         return False
     witness_script = witness[-1]
     reveals = _reveals_keys(witness_script)
+    policy = sc.multisig_policy(witness_script)
+    if policy is not None and len(policy.keys[0]) != 32:
+        record_multisig(col.tx, "p2wsh", policy)
     if not sc.has_checksig(witness_script):
         return reveals
     single = sc.single_key_witness_script(witness_script)
@@ -198,6 +231,9 @@ def _taproot_input(col: _Collector, output_key: bytes, witness: list[bytes]) -> 
     if len(stack) < 2:
         return
     tapscript = stack[-2]
+    policy = sc.multisig_policy(tapscript)
+    if policy is not None and len(policy.keys[0]) == 32:
+        record_multisig(col.tx, "tapscript", policy)
     budget = sc.count_checksig(tapscript)
     if budget == 0:
         return
@@ -218,8 +254,11 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
             f"input {vin_obj.get('txid')}:{vin_obj.get('vout')} at height {col.height} has no "
             "prevout; an unpruned Bitcoin Core node, version 25.0 or later, is required"
         )
-    tx.spends.append((bytes.fromhex(vin_obj["txid"]), int(vin_obj["vout"])))
+    outpoint = (bytes.fromhex(vin_obj["txid"]), int(vin_obj["vout"]))
+    tx.spends.append(outpoint)
     prev_script = _hex(prevout["scriptPubKey"].get("hex"))
+    if sc.special_output(prev_script) is not None:
+        tx.special_spent.append(outpoint)
     script_sig = _hex(vin_obj.get("scriptSig", {}).get("hex"))
     witness = [_hex(w) for w in vin_obj.get("txinwitness", [])]
     prev = sc.classify(prev_script)
@@ -284,6 +323,8 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
                 if inner.key is not None:
                     tx.revealed_script_hashes.append(inner.key)
             return cls
+        if inner.cls is OutputClass.P2MS:
+            record_multisig(tx, "p2sh", sc.Multisig(inner.required, inner.pubkeys))
         if _reveals_keys(redeem) and prev.key is not None:
             tx.revealed_script_hashes.append(prev.key)
         if not sc.has_checksig(redeem):
@@ -333,7 +374,14 @@ def extract_transaction(tx_obj: dict[str, Any], height: int, tx_index: int = 0) 
         spk = _hex(vout["scriptPubKey"].get("hex"))
         c = sc.classify(spk)
         if c.cls not in TRACKED_OUTPUTS:
+            kind = sc.special_output(spk)
+            if kind is not None:
+                facts.special_created.append(
+                    (txid, int(vout["n"]), kind, btc_to_sats(vout["value"]))
+                )
             continue
+        if c.cls is OutputClass.P2MS:
+            record_multisig(facts, "bare", sc.Multisig(c.required, c.pubkeys))
         invalid, trivial = _key_quality(c)
         facts.outputs.append(
             OutputRecord(
@@ -370,5 +418,7 @@ def extract_block(block: dict[str, Any]) -> TxFacts:
         facts = extract_transaction(tx_obj, height, tx_index)
         if genesis:
             facts.outputs.clear()
+            facts.special_created.clear()
+            facts.multisig.clear()
         merged.merge(facts)
     return merged
