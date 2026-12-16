@@ -159,8 +159,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             print(f"nothing to scan: next height {plan.start}, safe tip {plan.stop}")
             return 0
         print(
-            f"scanning {plan.chain} heights {plan.start} to {plan.stop} (tip {plan.tip}) "
-            f"with {args.workers} worker(s); Ctrl+C stops safely and the next run resumes",
+            f"scanning {plan.chain} {plan.start} to {plan.stop} (tip {plan.tip}), "
+            f"{args.workers} worker(s); Ctrl+C stops, a rerun resumes",
             file=sys.stderr,
             flush=True,
         )

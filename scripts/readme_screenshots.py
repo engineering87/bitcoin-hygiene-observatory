@@ -1,14 +1,14 @@
-"""Build the README screenshots from a dashboard page.
+"""Build compact screenshots of a dashboard page, kept as CI artifacts.
 
-Writes two compact images:
-  assets/dashboard.png         header, key figures, and the first row of trend
-                               charts (about half as tall as wide, so it stays
-                               short on phones too)
-  assets/dashboard-charts.png  the second row of trend charts and the two
-                               quantum readiness charts
+Writes two compact images into --out (default: ./screenshots):
+  dashboard.png         header, key figures, and the first row of trend
+                        charts (about half as tall as wide, so it stays
+                        short on phones too)
+  dashboard-charts.png  the second row of trend charts and the two
+                        quantum readiness charts
 
 A band under the key figures states where the data comes from, so the image
-stays honest when it is shared without the README caption.
+stays honest when it is shared without a caption.
 
 Usage:
   python scripts/readme_screenshots.py PAGE.html "SOURCE NOTE" [--chrome PATH]
@@ -28,7 +28,6 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 WIDTH = 1280
-ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FONTS = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
@@ -89,7 +88,9 @@ def _save(image: Image.Image, path: Path) -> None:
     print(f"wrote {path} {image.size[0]}x{image.size[1]}, {path.stat().st_size:,} bytes")
 
 
-def build(page: Path, note: str, chrome: str | None = None, out: Path = ASSETS) -> None:
+def build(
+    page: Path, note: str, chrome: str | None = None, out: Path = Path("screenshots")
+) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         shot = Path(tmp) / "full.png"
         y = _positions(page, shot, chrome)
@@ -121,7 +122,7 @@ def main() -> int:
     parser.add_argument("page", type=Path)
     parser.add_argument("note", help="where the data comes from, shown under the key figures")
     parser.add_argument("--chrome", help="path to a Chrome or Chromium binary")
-    parser.add_argument("--out", type=Path, default=ASSETS)
+    parser.add_argument("--out", type=Path, default=Path("screenshots"))
     args = parser.parse_args()
     build(args.page, args.note, args.chrome, args.out)
     return 0

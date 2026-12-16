@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - Database and report schema 7: nonce randomness (leading zero bits against a uniform nonce, by scheme and year), multisig composition (bare, P2SH, P2WSH, and tapscript policies with uncompressed, duplicate, and invalid keys), anchor and future witness outputs, mining rewards exposed when paid, holding time and exposure time before spend, and dust and uneconomical outputs. Matching report sections, dashboard panels, and report invariants. Schema 7 needs a fresh scan.
+- README image: a terminal session with real `bho scan`, `verify`, and `report` output on the synthetic chain, in the GitHub dark palette, rebuilt by `scripts/readme_terminal.py`. Shorter progress, start, and `bho verify` lines (block hashes abbreviated, agreeing totals printed once, values in BTC); full hashes stay in `bho verify --json`.
 - `bho status` reports the database schema version. The mainnet runbook covers schema upgrades, containers, and cloud virtual machines.
 - Contiguous, resumable block scanning from Bitcoin Core with a reorg guard, parallel worker processes, and RPC retries with backoff.
 - Refusal to scan pruned or still syncing nodes, and a hard failure on inputs without prevout data.
@@ -34,7 +35,7 @@ All notable changes to this project are documented in this file. The format foll
 - Rules KH-NR-005 (short nonce commitment) and KH-KEY-005 (key used with both ECDSA and Schnorr); keys are compared by x coordinate across encodings.
 - Public network test on testnet4 or signet (`scripts/network_test.sh` and a weekly workflow): bounded sync, offline restart, every command on real transactions, verification against the node, report invariants, dashboard screenshots as artifacts.
 - Report invariants (`scripts/check_invariants.py`) run on every test chain, in the regtest smoke test, and in the public network test.
-- Dashboard browser check in CI (`scripts/screenshot.py --check`) on a synthetic demonstration bundle (`scripts/demo_site.py`); compact README screenshots of the dashboard (key figures with one row of trend charts, and the remaining charts in a details block), labelled as synthetic and rebuilt by `scripts/readme_screenshots.py`; the CI and the public network test produce the same images as artifacts.
+- Dashboard browser check in CI (`scripts/screenshot.py --check`) on a synthetic demonstration bundle (`scripts/demo_site.py`); compact screenshots of the dashboard built by `scripts/readme_screenshots.py`, kept as artifacts of the CI and the public network test.
 
 - DISCLAIMER.md with terms of use, prohibited uses, warranty disclaimer, and limitation of liability aligned with Apache-2.0 and CC BY 4.0; linked from the README, ETHICS.md, results license, website, dashboard, and every Markdown report.
 - Stronger redaction for published reports: findings carry calendar years instead of block heights, rare nonce findings are counted per year only, and `scripts/check_results.py` rejects bundles that break these rules. Full evidence reports carry a restricted notice.

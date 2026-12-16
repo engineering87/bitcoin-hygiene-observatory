@@ -30,6 +30,22 @@ def _check(name: str, status: str, detail: str, **data: Any) -> dict[str, Any]:
     return {"check": name, "status": status, "detail": detail, **data}
 
 
+def _short_hash(block_hash: str | None) -> str:
+    """The last 12 hex digits: enough to tell blocks apart in a one-line detail."""
+    return f"...{block_hash[-12:]}" if block_hash else "none"
+
+
+def _amount(outputs: int, sats: int) -> str:
+    return f"{outputs:,} outputs, {sats / 100_000_000:,.8f} BTC"
+
+
+def _compare(first: str, a: tuple[int, int], second: str, b: tuple[int, int]) -> str:
+    """One amount when both sides agree, both amounts when they differ."""
+    if tuple(a) == tuple(b):
+        return f"{_amount(*a)} in both"
+    return f"{first} {_amount(*a)}; {second} {_amount(*b)}"
+
+
 def _chain_txcount(node: NodeApi, height: int) -> int:
     """Total transactions in the chain up to and including ``height``."""
     if height == 0:
@@ -59,7 +75,7 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
         _check(
             "contiguous_coverage",
             FAIL if gaps else PASS,
-            f"heights {low} to {high}, {len(gaps)} gap(s)",
+            f"heights {low} to {high}, " + (f"{len(gaps)} gap(s)" if gaps else "no gaps"),
             gaps=gaps,
         )
     )
@@ -69,7 +85,14 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
         _check(
             "last_block_on_best_chain",
             PASS if node_hash == cov["to_block_hash"] else FAIL,
-            f"block {high}: database {cov['to_block_hash']}, node {node_hash}",
+            f"block {high} {_short_hash(cov['to_block_hash'])}"
+            + (
+                ", same on the node"
+                if node_hash == cov["to_block_hash"]
+                else f", node has {_short_hash(node_hash)}"
+            ),
+            database=cov["to_block_hash"],
+            node=node_hash,
         )
     )
 
@@ -83,7 +106,7 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
         _check(
             "transaction_count",
             PASS if scanned_tx == node_tx else FAIL,
-            f"scanned {scanned_tx:,}, node getchaintxstats {node_tx:,}",
+            f"{scanned_tx:,} scanned, {node_tx:,} by getchaintxstats",
             scanned=scanned_tx,
             node=node_tx,
         )
@@ -99,7 +122,7 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
         _check(
             "input_totals_consistent",
             PASS if block_inputs == coverage_inputs else FAIL,
-            f"block totals {block_inputs:,}, coverage table {coverage_inputs:,}",
+            f"{block_inputs:,} in block totals, {coverage_inputs:,} in the coverage table",
         )
     )
 
@@ -114,8 +137,7 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
         _check(
             "exposure_incremental_matches_recomputed",
             PASS if tuple(flag) == tuple(recomputed) else FAIL,
-            f"incremental {flag[0]:,} outputs and {flag[1]:,} sats; recomputed "
-            f"{recomputed[0]:,} outputs and {recomputed[1]:,} sats",
+            _compare("incremental", tuple(flag), "recomputed", tuple(recomputed)),
         )
     )
     table = store.conn.execute(
@@ -128,8 +150,7 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
         _check(
             "exposure_totals_consistent",
             PASS if tuple(table) == tuple(actual) else FAIL,
-            f"running totals {table[0]:,} outputs and {table[1]:,} sats; unspent table "
-            f"{actual[0]:,} outputs and {actual[1]:,} sats",
+            _compare("running totals", tuple(table), "unspent table", tuple(actual)),
         )
     )
 
@@ -147,8 +168,12 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
             _check(
                 "tracked_within_utxo_set",
                 PASS if ok else FAIL,
-                f"tracked {tracked_outputs:,} outputs and {tracked_sats:,} sats; UTXO set "
-                f"{utxo_outputs:,} outputs and {utxo_sats:,} sats at height {utxo_height}",
+                (
+                    f"{_amount(tracked_outputs, tracked_sats)} tracked, "
+                    f"of {_amount(utxo_outputs, utxo_sats)} in the UTXO set"
+                    if (tracked_outputs, tracked_sats) != (utxo_outputs, utxo_sats)
+                    else f"{_amount(tracked_outputs, tracked_sats)}, all of the UTXO set"
+                ),
                 tracked_value_share=round(tracked_sats / utxo_sats, 8) if utxo_sats else None,
             )
         )
@@ -176,7 +201,8 @@ def run_checks(store: Store, node: NodeApi) -> dict[str, Any]:
         _check(
             "utxo_total_within_issued_supply",
             PASS if utxo_sats <= supply else FAIL,
-            f"UTXO total {utxo_sats:,} sats, issued supply {supply:,} sats at height {utxo_height}",
+            f"{utxo_sats / 100_000_000:,.8f} of {supply / 100_000_000:,.8f} BTC issued "
+            f"by height {utxo_height}",
             unclaimed_or_burned_sats=supply - utxo_sats,
         )
     )

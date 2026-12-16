@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="887" height="519" viewBox="0 0 887 519" role="img" aria-label="Terminal session: bho scan, verify, and report on a synthetic chain">
+<rect x=".5" y=".5" width="886" height="518" rx="10" fill="#161b22" stroke="#30363d"/>
+<path d="M1 11 A10 10 0 0 1 11 1 H876 A10 10 0 0 1 886 11 V30 H1 Z" fill="#21262d"/>
+<circle cx="18" cy="16" r="5.5" fill="#ff5f57"/>
+<circle cx="36" cy="16" r="5.5" fill="#febc2e"/>
+<circle cx="54" cy="16" r="5.5" fill="#28c840"/>
+<text x="443.5" y="21" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#8b949e">bho on a synthetic chain, not observations of any network</text>
+<text x="22" y="50.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">$ </tspan><tspan fill="#ffffff" font-weight="bold">bho scan --db census.sqlite --min-confirmations 1 --progress-every 36</tspan></text>
+<text x="22" y="71.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">scanning synthetic 0 to 71 (tip 71), 1 worker(s); Ctrl+C stops, a rerun resumes</text>
+<text x="22" y="92.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">height 35: 508 signatures, 523.3 blocks/s, 36 to go (&gt;= 0.0 h), 0.00 GB db, 59.5 GB free</text>
+<text x="22" y="113.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">height 71: 1,660 signatures, 407.5 blocks/s, 0 to go (&gt;= 0.0 h), 0.00 GB db, 59.5 GB free</text>
+<text x="22" y="134.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">done: 72 blocks written to census.sqlite</text>
+<text x="22" y="164.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">$ </tspan><tspan fill="#ffffff" font-weight="bold">bho verify --db census.sqlite</tspan></text>
+<text x="22" y="185.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">[PASS]</tspan> contiguous_coverage: heights 0 to 71, no gaps</text>
+<text x="22" y="206.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">[PASS]</tspan> last_block_on_best_chain: block 71 ...000000000047, same on the node</text>
+<text x="22" y="227.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">[PASS]</tspan> transaction_count: 1,730 scanned, 1,730 by getchaintxstats</text>
+<text x="22" y="248.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">[PASS]</tspan> input_totals_consistent: 1,660 in block totals, 1,660 in the coverage table</text>
+<text x="22" y="269.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">[PASS]</tspan> exposure_incremental_matches_recomputed: 398 outputs, 1,190.45276883 BTC in both</text>
+<text x="22" y="290.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">[PASS]</tspan> exposure_totals_consistent: 1,235 outputs, 3,563.83419971 BTC in both</text>
+<text x="22" y="311.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">[PASS]</tspan> tracked_within_utxo_set: 1,235 outputs, 3,563.83419971 BTC, all of the UTXO set</text>
+<text x="22" y="332.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">[PASS]</tspan> utxo_total_within_issued_supply: 3,563.83419971 of 3,600.00000000 BTC issued by height 71</text>
+<text x="22" y="353.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#8b949e">[INFO]</tspan> utxo_snapshot_height: taken at the node tip, height 71</text>
+<text x="22" y="374.4" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">overall: <tspan fill="#3fb950">pass</tspan></text>
+<text x="22" y="404.9" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve"><tspan fill="#3fb950">$ </tspan><tspan fill="#ffffff" font-weight="bold">bho report --db census.sqlite | grep -m 4 -E &quot;extracted \||Keys reused|Exposed&quot;</tspan></text>
+<text x="22" y="425.9" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">| Signatures extracted |<tspan fill="#F2A33A"> 1,660 </tspan>|</text>
+<text x="22" y="446.9" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">| Keys reused across transactions |<tspan fill="#F2A33A"> 288 (24.66%) </tspan>|</text>
+<text x="22" y="467.9" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">| Exposed unspent value |<tspan fill="#F2A33A"> 1,190.45276883 BTC </tspan>|</text>
+<text x="22" y="488.9" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" fill="#c9d1d9" xml:space="preserve">| Exposed share of issued supply |<tspan fill="#F2A33A"> 33.07% </tspan>|</text>
+</svg>

@@ -197,7 +197,8 @@ class Demo:
         return self.pay(year, vins)
 
 
-def build(out_dir: Path) -> Path:
+def demo_node() -> FakeNode:
+    """The synthetic chain as a node: four blocks a year, from 2009 to 2026."""
     demo = Demo()
     blocks, times = [], []
     for year in range(FIRST_YEAR, LAST_YEAR + 1):
@@ -205,7 +206,11 @@ def build(out_dir: Path) -> Path:
             month = 1 + 3 * quarter
             times.append(int(datetime(year, month, 15, tzinfo=timezone.utc).timestamp()))
             blocks.append(demo.block(year, quarter))
-    node = FakeNode(blocks, chain="synthetic", times=times)
+    return FakeNode(blocks, chain="synthetic", times=times)
+
+
+def build(out_dir: Path) -> Path:
+    node = demo_node()
     out_dir.mkdir(parents=True, exist_ok=True)
     db = out_dir / "demo.sqlite"
     db.unlink(missing_ok=True)

@@ -78,7 +78,7 @@ def test_progress_lines_show_database_size_and_free_space(tmp_path):
     with Store(tmp_path / "p.sqlite") as store:
         plan = plan_scan(node, store, None, None, 1)
         run_scan(node, store, plan, progress=lines.append, progress_every=5)
-    assert lines and "database" in lines[0] and "GB free" in lines[0]
+    assert lines and " GB db, " in lines[0] and "GB free" in lines[0]
     assert shutil.disk_usage(tmp_path).free > 0
 
 

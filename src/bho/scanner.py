@@ -190,10 +190,9 @@ class _Progress:
         eta_h = remaining / rate / 3600 if rate else float("inf")
         _, free = self.guard.lowest()
         self.report(
-            f"height {rows.height}: {self.written} blocks, {self.signatures:,} signatures, "
-            f"{rate:.2f} blocks/s, {remaining} blocks left (rate so far suggests "
-            f"{eta_h:.1f} h; later blocks are larger, so expect longer); database "
-            f"{database_bytes(self.db_path) / GB:.2f} GB, {free / GB:.1f} GB free"
+            f"height {rows.height}: {self.signatures:,} signatures, {rate:.1f} blocks/s, "
+            f"{remaining:,} to go (>= {eta_h:.1f} h), "
+            f"{database_bytes(self.db_path) / GB:.2f} GB db, {free / GB:.1f} GB free"
         )
 
 
