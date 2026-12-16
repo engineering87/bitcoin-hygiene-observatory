@@ -158,6 +158,8 @@ def _span(item: dict[str, Any]) -> str:
     if "first_height" in item:
         return f"heights {item['first_height']} to {item['last_height']}"
     first, last = item.get("first_year"), item.get("last_year")
+    if first is None:
+        return "n/a"
     return str(first) if first == last else f"{first} to {last}"
 
 
@@ -410,7 +412,7 @@ def _nonce_sections(report: dict[str, Any]) -> list[str]:
                     f"{_span(g)} | {', '.join(g['schemes'])} | "
                     f"{g['known_nonce'] or ''} |"
                 )
-        else:
+        elif "by_nonce" in rule["result"]:
             lines += [
                 "| Known nonce | Signatures | Distinct keys | When |",
                 "| --- | ---: | ---: | --- |",
@@ -419,6 +421,17 @@ def _nonce_sections(report: dict[str, Any]) -> list[str]:
                 lines.append(
                     f"| {g['nonce']} | {g['signatures']:,} | {g['distinct_keys']:,} | {_span(g)} |"
                 )
+        else:
+            # Signature count rules (KH-NR-005): totals, period, and input types.
+            result = rule["result"]
+            types = result.get("by_input_type") or {}
+            lines += [
+                "| Signatures | When | By input type |",
+                "| ---: | --- | --- |",
+                f"| {result.get('signatures', rule['findings']):,} | {_span(result)} | "
+                + (", ".join(f"{t} {n:,}" for t, n in sorted(types.items())) or "n/a")
+                + " |",
+            ]
         lines.append("")
     return lines
 

@@ -206,3 +206,50 @@ def test_markdown_shows_new_sections(tmp_path):
         "| Exposed for | Outputs | Value | By design | By reuse |",
     ):
         assert text in md, text
+
+
+def short_nonce_chain():
+    """One spend signed with k = 1/2: a publicly known nonce whose r is below 2^224."""
+    from chainkit import N
+
+    half = pow(2, -1, N)
+    pk = pubkey(4040)
+    h = h160_stub(pk)
+    cb = coinbase("n0", [vout(0, p2pkh_script(h), "1")])
+    spend = tx(
+        "n1",
+        [
+            vin(
+                cb["txid"],
+                0,
+                p2pkh_script(h),
+                push(ecdsa_sign(4040, 7, half)) + push(pk),
+                value="1",
+            )
+        ],
+        [vout(0, p2wpkh_script(h160_stub(pubkey(4041))), "0.9")],
+    )
+    return FakeNode([[cb], [coinbase("n2", []), spend]], times=TIMES[:2])
+
+
+def test_short_and_known_nonce_findings_render(tmp_path):
+    node = short_nonce_chain()
+    for evidence in ("redacted", "full"):
+        with Store(tmp_path / f"{evidence}.sqlite") as store:
+            run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+            report = build_report(store, evidence=evidence)
+        assert rule(report, "KH-NR-005")["findings"] == 1
+        assert rule(report, "KH-NR-004")["findings"] == 1
+        md = render_markdown(report)
+        assert "## KH-NR-005" in md and "p2pkh 1" in md
+        assert "## KH-NR-004" in md
+
+
+def test_every_rule_renders_with_findings(tmp_path):
+    """Whatever shape a rule's result has, a finding must never break the report."""
+    report = scanned(tmp_path)[0]
+    for item in report["rules"]:
+        item["findings"] = max(item["findings"], 1)
+    md = render_markdown(report)
+    for item in report["rules"]:
+        assert item["id"] in md
