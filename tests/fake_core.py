@@ -4,6 +4,9 @@ It reproduces the Bitcoin Core 31.1 behaviour the script depends on, checked
 against the 31.1 sources:
 
 - options are validated, and unknown ones are rejected before daemonizing;
+- with -daemon the command returns as soon as it has forked, without waiting
+  for the node; the data folder lock is taken after the fork, so a lock
+  failure shows only in debug.log (src/bitcoind.cpp, AppInit);
 - the PID file and the RPC cookie live in the network folder of -datadir;
 - a second node on the same data folder fails to obtain the lock;
 - -stopatheight may connect blocks past the target before shutting down;
@@ -64,17 +67,6 @@ def _parse(args: list[str]) -> tuple[str, int, Path, dict[str, str], list[str]]:
     return sub, port, Path(options["datadir"]), options, rest
 
 
-def _locked(folder: Path) -> bool:
-    """True while a running node holds the data folder lock, as Bitcoin Core does."""
-    with (folder / ".lock").open("a") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        fcntl.flock(handle, fcntl.LOCK_UN)
-    return False
-
-
 def bitcoind(args: list[str]) -> int:
     sub, port, datadir, options, _ = _parse(args)
     unknown = sorted(set(options) - KNOWN)
@@ -83,9 +75,6 @@ def bitcoind(args: list[str]) -> int:
         return 1
     folder = datadir / sub
     folder.mkdir(parents=True, exist_ok=True)
-    if _locked(folder):
-        print(f"Error: Cannot obtain a lock on directory {datadir}", file=sys.stderr)
-        return 1
     if "stopatheight" in options:
         mode = "sync"
     elif "maxtipage" in options and "minimumchainwork" in options:
@@ -100,11 +89,7 @@ def bitcoind(args: list[str]) -> int:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    for _ in range(100):
-        if (folder / "bitcoind.pid").exists():
-            return 0
-        time.sleep(0.05)
-    return 1
+    return 0  # like -daemon without -daemonwait: success as soon as it has forked
 
 
 def serve(datadir: str, sub: str, port: str, mode: str) -> None:
@@ -115,9 +100,16 @@ def serve(datadir: str, sub: str, port: str, mode: str) -> None:
     from bho.rpc import RpcError
 
     folder = Path(datadir) / sub
-    lock = (folder / ".lock").open("a")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # held until the process exits
     log = (folder / "debug.log").open("a", encoding="utf-8")
+    lock = (folder / ".lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # held until the process exits
+    except OSError:
+        log.write(f"Error: Cannot obtain a lock on directory {datadir}\n")
+        log.close()
+        os._exit(1)
+    # FAKE_CORE_STARTUP_DELAY imitates a slow machine or a node loading its indexes.
+    time.sleep(float(os.environ.get("FAKE_CORE_STARTUP_DELAY", "0")))
     node = test_security.chain()
     node.chain = sub
     node.coinstatsindex = mode.endswith("+index")
