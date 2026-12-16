@@ -118,8 +118,25 @@ def _btc(sats: int) -> str:
     return f"{sats / 100_000_000:,.8f} BTC"
 
 
+def format_percent(ratio: float | None, digits: int = 2) -> str:
+    """A share as a percentage that never rounds a partial share to 0% or 100%.
+
+    818,212 of 818,220 is ">99.99%", not "100.00%", and 1 in a million is
+    "<0.01%", not "0.00%": rounding must not hide that some items differ.
+    """
+    if ratio is None:
+        return "n/a"
+    percent = ratio * 100
+    step = 10.0**-digits
+    if 0 < percent < step:
+        return f"<{step:.{digits}f}%"
+    if 100 - step < percent < 100:
+        return f">{100 - step:.{digits}f}%"
+    return f"{percent:.{digits}f}%"
+
+
 def _pct(ratio: float | None, digits: int = 4) -> str:
-    return "n/a" if ratio is None else f"{ratio * 100:.{digits}f}%"
+    return format_percent(ratio, digits)
 
 
 def format_duration(days: float) -> str:

@@ -287,3 +287,36 @@ def test_dashboard_migration_table_is_readable(tmp_path):
     assert "minutes" in migration
     assert not re.search(r">\d+\.\d{4,}<", migration), "raw day fractions in the table"
     assert "&amp;#x27;" not in page, "note escaped twice"
+
+
+def test_percentages_never_hide_a_remainder():
+    from bho.report import format_percent
+
+    assert format_percent(818_212 / 818_220) == ">99.99%"
+    assert format_percent(1.0) == "100.00%"
+    assert format_percent(0.0) == "0.00%"
+    assert format_percent(1e-7) == "<0.01%"
+    assert format_percent(0.98367, 2) == "98.37%"
+    assert format_percent(None) == "n/a"
+
+
+def test_charts_show_a_single_period():
+    import re
+
+    from bho.site import chart
+
+    line = chart(["2024"], {"Low-R": [0.98]}, percent=True)
+    assert "<circle" in line and "<polyline" not in line
+    bar = chart(["2024"], {"Signatures": [818_223]}, kind="bar")
+    width = float(re.search(r'<rect x="[^"]+" y="[^"]+" width="([^"]+)"', bar).group(1))
+    assert width <= 56
+
+
+def test_short_ranges_switch_the_dashboard_to_months(tmp_path):
+    from bho.site import run_page
+
+    report = report_for(tmp_path)[0]
+    report["statistics"]["yearly"] = report["statistics"]["yearly"][:2]
+    page = run_page(report, {"chain": "regtest"})
+    assert "Signatures per month" in page and "Exposed value at each month end" in page
+    assert "Nonce findings per year" in page  # monthly nonce counts are suppressed

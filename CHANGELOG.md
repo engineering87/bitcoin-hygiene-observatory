@@ -32,7 +32,7 @@ All notable changes to this project are documented in this file. The format foll
 - Rules KH-NR-005 (short nonce commitment) and KH-KEY-005 (key used with both ECDSA and Schnorr); keys are compared by x coordinate across encodings.
 - Public network test on testnet4 or signet (`scripts/network_test.sh` and a weekly workflow): bounded sync, offline restart, every command on real transactions, verification against the node, report invariants, dashboard screenshots as artifacts.
 - Report invariants (`scripts/check_invariants.py`) run on every test chain, in the regtest smoke test, and in the public network test.
-- Dashboard browser check in CI (`scripts/screenshot.py --check`) on a synthetic demonstration bundle (`scripts/demo_site.py`); compact README screenshots of the dashboard (key figures and trends, quantum readiness charts), labelled as synthetic and rebuilt by `scripts/readme_screenshots.py`; the CI and the public network test produce the same images as artifacts.
+- Dashboard browser check in CI (`scripts/screenshot.py --check`) on a synthetic demonstration bundle (`scripts/demo_site.py`); compact README screenshots of the dashboard (key figures with one row of trend charts, and the remaining charts in a details block), labelled as synthetic and rebuilt by `scripts/readme_screenshots.py`; the CI and the public network test produce the same images as artifacts.
 
 - DISCLAIMER.md with terms of use, prohibited uses, warranty disclaimer, and limitation of liability aligned with Apache-2.0 and CC BY 4.0; linked from the README, ETHICS.md, results license, website, dashboard, and every Markdown report.
 - Stronger redaction for published reports: findings carry calendar years instead of block heights, rare nonce findings are counted per year only, and `scripts/check_results.py` rejects bundles that break these rules. Full evidence reports carry a restricted notice.
@@ -47,5 +47,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Found by the first public network run (testnet4, heights 0 to 30000): percentages rounded a partial share to 100% (818,212 of 818,220 inputs showed as 100.00%; now >99.99%), line charts with one period drew nothing, and single bars filled the whole chart. Charts now mark every point, cap bar width, and switch to months for ranges under three years.
+- Public network test: Bitcoin Core may connect blocks past `-stopatheight` while it shuts down, and it releases the data folder lock after removing its PID file. The script now accepts a node at or above the target, bounds the scan with `--to`, compares the UTXO set at the target through `coinstatsindex`, waits for the node process to exit before restarting it, and prints the end of `debug.log` on failure. A fake Bitcoin Core that reproduces these behaviours runs the script in the unit tests.
 - Dashboard migration table showed raw day fractions and a note escaped twice; durations now read as minutes, hours, or days. Reports built from synthetic data carry a caveat that says so.
 - Genesis block outputs are no longer tracked: Bitcoin Core never adds them to the UTXO set, so they are unspendable and must not count as exposed. Found by `bho verify` in the first run against a real Bitcoin Core node.

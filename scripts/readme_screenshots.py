@@ -1,9 +1,11 @@
 """Build the README screenshots from a dashboard page.
 
 Writes two compact images:
-  assets/dashboard.png         header, key figures, and the four trend charts
-                               (the provenance table is left out)
-  assets/dashboard-quantum.png the two quantum readiness charts
+  assets/dashboard.png         header, key figures, and the first row of trend
+                               charts (about half as tall as wide, so it stays
+                               short on phones too)
+  assets/dashboard-charts.png  the second row of trend charts and the two
+                               quantum readiness charts
 
 A band under the key figures states where the data comes from, so the image
 stays honest when it is shared without the README caption.
@@ -42,18 +44,27 @@ def _positions(page_path: Path, shot: Path, chrome: str | None) -> dict[str, flo
         page.goto(page_path.resolve().as_uri())
         page.wait_for_load_state("load")
 
-        def top(selector: str, text: str) -> float:
-            box = page.locator(selector, has_text=text).first.bounding_box()
-            if box is None:
+        def box(selector: str, text: str) -> dict[str, float]:
+            found = page.locator(selector, has_text=text).first.bounding_box()
+            if found is None:
                 raise SystemExit(f"cannot find {selector} '{text}' on the page")
-            return float(box["y"])
+            return dict(found)
+
+        def top(selector: str, text: str) -> float:
+            return float(box(selector, text)["y"])
+
+        def bottom(selector: str, text: str) -> float:
+            found = box(selector, text)
+            return float(found["y"] + found["height"])
 
         found = {
             "provenance": top("h2", "Provenance"),
             "trends": top("h2", "Trends"),
-            "exposure": top("h2", "Quantum exposure"),
+            "row1_end": bottom(".panel", "Signatures per"),
+            "row2_start": top(".panel", "Nonce findings per year"),
+            "row2_end": bottom(".panel", "Exposed unspent value by creation year"),
             "readiness": top("h2", "Quantum readiness"),
-            "concentration": top("h3", "Concentration of exposed value"),
+            "readiness_end": bottom(".panel", "New value that is exposed from the start"),
         }
         page.screenshot(path=str(shot), full_page=True)
         browser.close()
@@ -83,17 +94,26 @@ def build(page: Path, note: str, chrome: str | None = None, out: Path = ASSETS) 
         shot = Path(tmp) / "full.png"
         y = _positions(page, shot, chrome)
         full = Image.open(shot).convert("RGB")
+    margin = 16
     figures = full.crop((0, 0, WIDTH, int(y["provenance"]) - 24))
-    trends = full.crop((0, int(y["trends"]) - 20, WIDTH, int(y["exposure"]) - 24))
-    band = _band(note)
-    main = Image.new("RGB", (WIDTH, figures.height + band.height + trends.height))
-    main.paste(figures, (0, 0))
-    main.paste(band, (0, figures.height))
-    main.paste(trends, (0, figures.height + band.height))
-    quantum = full.crop((0, int(y["readiness"]) - 20, WIDTH, int(y["concentration"]) - 20))
+    row1 = full.crop((0, int(y["trends"]) - 20, WIDTH, int(y["row1_end"]) + margin))
+    main = _stack([figures, _band(note), row1])
+    # Rows sit close together: a small top margin keeps the row above out.
+    row2 = full.crop((0, int(y["row2_start"]) - 6, WIDTH, int(y["row2_end"]) + margin))
+    readiness = full.crop((0, int(y["readiness"]) - 20, WIDTH, int(y["readiness_end"]) + margin))
+    charts = _stack([row2, readiness])
     out.mkdir(parents=True, exist_ok=True)
     _save(main, out / "dashboard.png")
-    _save(quantum, out / "dashboard-quantum.png")
+    _save(charts, out / "dashboard-charts.png")
+
+
+def _stack(parts: list[Image.Image]) -> Image.Image:
+    stacked = Image.new("RGB", (WIDTH, sum(p.height for p in parts)))
+    offset = 0
+    for part in parts:
+        stacked.paste(part, (0, offset))
+        offset += part.height
+    return stacked
 
 
 def main() -> int:

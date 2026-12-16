@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .report import format_duration
+from .report import format_duration, format_percent
 
 COLORS = ("#2F6FB3", "#F2A33A", "#2E9E6A", "#C0504D", "#7A5CB8", "#5FB3F6", "#8C8C8C")
 
@@ -62,7 +62,7 @@ def _btc(sats: int) -> str:
 
 
 def _pct(ratio: float | None, digits: int = 2) -> str:
-    return "n/a" if ratio is None else f"{ratio * 100:.{digits}f}%"
+    return format_percent(ratio, digits)
 
 
 def _nice_max(value: float) -> float:
@@ -133,12 +133,14 @@ def chart(
         vals = series[name]
         if kind == "bar":
             group = plot_w / n
-            bar_w = max(group * 0.8 / len(names), 1.0)
+            # Few periods would make very wide bars; keep them a readable width.
+            bar_w = min(max(group * 0.8 / len(names), 1.0), 56.0)
+            offset = (group - bar_w * len(names)) / 2
             for i, v in enumerate(vals):
                 if v is None:
                     continue
                 h = plot_h * v / vmax
-                x = left + group * i + group * 0.1 + bar_w * s_index
+                x = left + group * i + offset + bar_w * s_index
                 parts.append(
                     f'<rect x="{x:.1f}" y="{top + plot_h - h:.1f}" width="{bar_w:.1f}" '
                     f'height="{h:.1f}" fill="{color}"/>'
@@ -149,11 +151,17 @@ def chart(
                 for i, v in enumerate(vals)
                 if v is not None
             ]
-            if points:
+            if len(points) > 1:
                 parts.append(
                     f'<polyline points="{" ".join(points)}" fill="none" stroke="{color}" '
                     'stroke-width="2.2" stroke-linejoin="round"/>'
                 )
+            # Markers keep short series visible: one period has no line to draw.
+            if len(points) <= 36:
+                radius = 4 if len(points) == 1 else 2.6
+                for point in points:
+                    cx, cy = point.split(",")
+                    parts.append(f'<circle cx="{cx}" cy="{cy}" r="{radius}" fill="{color}"/>')
     legend_x = left
     for s_index, name in enumerate(names):
         color = COLORS[s_index % len(COLORS)]
@@ -266,13 +274,14 @@ def _keys(stats: dict[str, Any]) -> list[str]:
     ]
 
 
-def _readiness(q: dict[str, Any] | None) -> list[str]:
+def _readiness(q: dict[str, Any] | None, unit: str = "year") -> list[str]:
     """Quantum readiness panels; reports older than schema 5 have none."""
     if not q:
         return []
-    history = q["history"]["yearly"]
+    series = "monthly" if unit == "month" else "yearly"
+    history = q["history"][series]
     hist_years = [p["period"] for p in history]
-    new = q["new_outputs"]["yearly"]
+    new = q["new_outputs"][series]
     conc = q["concentration"]
     needed = conc["units_holding_share_of_exposed_value"]
     migration = q["migration"]
@@ -280,7 +289,7 @@ def _readiness(q: dict[str, Any] | None) -> list[str]:
         "<h2>Quantum readiness</h2>",
         '<div class="grid">',
         _panel(
-            "Exposed value at each year end (BTC)",
+            f"Exposed value at each {unit} end (BTC)",
             chart(
                 hist_years,
                 {
@@ -362,6 +371,10 @@ def run_page(report: dict[str, Any], manifest: dict[str, Any]) -> str:
     cov = report["coverage"]
     yearly = stats["yearly"]
     years = [y["period"] for y in yearly]
+    # Short ranges (a pilot, a test network) say more month by month.
+    unit = "month" if len(yearly) < 3 and stats.get("monthly") else "year"
+    trend = stats["monthly"] if unit == "month" else yearly
+    periods = [p["period"] for p in trend]
 
     verification = manifest.get("verification")
     v_status = verification["status"] if verification else "not run"
@@ -419,18 +432,18 @@ def run_page(report: dict[str, Any], manifest: dict[str, Any]) -> str:
         _panel(
             "Signature schemes and encoding practice",
             chart(
-                years,
+                periods,
                 {
-                    "Schnorr share": [y["schnorr_share"] for y in yearly],
-                    "Low-R share (ECDSA)": [y["metrics"]["low_r"]["rate"] for y in yearly],
-                    "High-S share (ECDSA)": [y["metrics"]["high_s"]["rate"] for y in yearly],
+                    "Schnorr share": [y["schnorr_share"] for y in trend],
+                    "Low-R share (ECDSA)": [y["metrics"]["low_r"]["rate"] for y in trend],
+                    "High-S share (ECDSA)": [y["metrics"]["high_s"]["rate"] for y in trend],
                 },
                 percent=True,
             ),
         ),
         _panel(
-            "Signatures per year",
-            chart(years, {"Signatures": [y["signatures"] for y in yearly]}, kind="bar"),
+            f"Signatures per {unit}",
+            chart(periods, {"Signatures": [y["signatures"] for y in trend]}, kind="bar"),
         ),
         _panel(
             "Nonce findings per year (signatures)",
@@ -514,7 +527,7 @@ def run_page(report: dict[str, Any], manifest: dict[str, Any]) -> str:
         ),
         "</div>",
         *_keys(stats),
-        *_readiness(report.get("quantum")),
+        *_readiness(report.get("quantum"), unit),
         "<h2>Rules</h2>",
         _table(
             ["Rule", "Severity", "Title", "Findings"],
