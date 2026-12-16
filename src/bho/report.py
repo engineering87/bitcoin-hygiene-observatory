@@ -170,7 +170,8 @@ def _utc(timestamp: int | None) -> str:
 
 
 def _rule(report: dict[str, Any], rule_id: str) -> dict[str, Any]:
-    return next(r for r in report["rules"] if r["id"] == rule_id)
+    rules: list[dict[str, Any]] = report["rules"]
+    return next(r for r in rules if r["id"] == rule_id)
 
 
 def render_markdown(report: dict[str, Any]) -> str:
