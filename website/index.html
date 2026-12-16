@@ -203,7 +203,7 @@ footer a { color: var(--slate); }
         </tbody>
       </table>
       <div class="prose">
-        <p style="margin-top:18px">Each report puts findings in proportion: how many inputs were examined, how many yielded a signature, the share of low-R and Schnorr signatures, sighash types, and yearly and monthly series. <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/rules.md">Read the rule definitions</a>.</p>
+        <p style="margin-top:18px">Each report puts findings in proportion: how many inputs were examined, how many yielded a signature, the share of low-R and Schnorr signatures, sighash types, nonce randomness, multisig policies, outputs left to anyone or to no one, and yearly and monthly series. <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/rules.md">Read the rule definitions</a>.</p>
       </div>
     </section>
 
@@ -231,7 +231,7 @@ footer a { color: var(--slate); }
       </div>
       <div class="prose">
         <p>Reports break exposure down by output type, value, creation year, and how long the coins have not moved, and compare it with the issued supply. Long dormant exposed coins matter most: their keys may be lost, so they can never migrate.</p>
-        <p>They also follow exposure through time: the exposed value at the end of every month of the chain, what added to it (new outputs exposed by design, coins sent to reused addresses, spends that reveal keys) and what removed it, how many keys hold most of the exposed value, and how many days of block space a move to post-quantum outputs would take. The method and sources are in the <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/quantum-analysis.md">quantum analysis</a>.</p>
+        <p>They also follow exposure through time: the exposed value at the end of every month of the chain, what added to it (new outputs exposed by design, coins sent to reused addresses, spends that reveal keys) and what removed it, how many keys hold most of the exposed value, how much new mining reward was exposed when paid, how long exposed value waits before it moves, how much of it is dust unlikely ever to move, and how many days of block space a move to post-quantum outputs would take. The method and sources are in the <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/quantum-analysis.md">quantum analysis</a>.</p>
         <p class="source">For scale, Glassnode estimated in 2026 that 6.04 million BTC, 30.2% of the issued supply, sit behind visible public keys. The Observatory publishes its own figures with open code and compares them with such estimates in its <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/validation.md">validation notes</a>.</p>
       </div>
     </section>
@@ -255,7 +255,7 @@ bho verify --db census.sqlite
 bho report --db census.sqlite --output report.md
 bho export --db census.sqlite --node-info --out results/main-0-930000-2027-01-15</pre>
       <div class="prose">
-        <p style="margin-top:18px">A full history takes one to three days and roughly 400 to 600 GB of disk; these are estimates until the first published run. The <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/mainnet-runbook.md">mainnet runbook</a> covers hardware, node settings, a one year pilot, Docker, and Azure.</p>
+        <p style="margin-top:18px">Projected from a testnet4 run, a full history takes two to three weeks with four workers and roughly 400 to 600 GB of disk before indexes; the first published run will replace these projections. The <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/mainnet-runbook.md">mainnet runbook</a> covers hardware, node settings, a one year pilot, containers, and cloud virtual machines.</p>
       </div>
     </section>
 

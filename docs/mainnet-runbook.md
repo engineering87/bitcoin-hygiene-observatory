@@ -1,6 +1,6 @@
 # Mainnet runbook
 
-This runbook takes a run from an empty machine to a full history report. Figures marked as estimates come from synthetic benchmarks (`scripts/bench_synthetic.py`) and public chain size data, not from a measured mainnet run. The pilot in step 4 replaces them with your own numbers.
+This runbook takes a run from an empty machine to a full history report. Throughput and size figures come from a measured testnet4 run and are projected to mainnet; no mainnet run has been measured yet. The pilot in step 4 replaces them with your own numbers.
 
 ## 1. Hardware
 
@@ -13,7 +13,7 @@ This runbook takes a run from an empty machine to a full history report. Figures
 
 ## 2. Bitcoin Core
 
-Use a current release (25.0 or later is required for `getblock` verbosity 3). Example `bitcoin.conf`:
+Use a current release. `bho` needs `getblock` verbosity 3 with prevout data and refuses nodes older than 25.0; the CI tests 31.1. Example `bitcoin.conf`:
 
 ```ini
 server=1
@@ -121,3 +121,17 @@ This lists the inputs behind each finding as `txid:vin`. Read [ETHICS.md](../ETH
 ## 10. Keeping it current
 
 Run `bho scan` again on the same database at any time; it continues from the last scanned height. Then rebuild the reports.
+
+A tool release that changes the database schema (the version is shown by `bho status` and recorded in every manifest) refuses older databases with an error that names both versions. Start a new database and scan again from genesis; the report schema version tells readers which statistics a bundle contains.
+
+## 11. Containers and cloud virtual machines
+
+`docker-compose.yml` runs a checksum-verified Bitcoin Core node (`docker/bitcoind.Dockerfile`, configuration in `docker/bitcoin.conf`) and the `bho` container on one internal network; the RPC port is never published to the host. Point `BITCOIN_DATA` and `BHO_DATA` at two large disks:
+
+```bash
+export BITCOIN_DATA=/data/bitcoin BHO_DATA=/db
+docker compose up -d bitcoind
+docker compose run --rm bho scan --db /db/census.sqlite --workers 4 --watch-disk /node
+```
+
+On a cloud virtual machine, size it as in section 1: at least 4 vCPUs and 16 GB of RAM, and two separate SSD data disks of at least 1 TB, one for the node and one for the database. Run the scan inside `tmux` or as a service so that a closed SSH session does not stop it, keep the RPC port closed in the network security rules, and take a disk snapshot of the database after the scan and after the first report, which builds the indexes.

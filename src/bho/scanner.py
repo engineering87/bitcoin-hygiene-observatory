@@ -22,7 +22,7 @@ from .extract import extract_block
 from .rpc import NodeApi, RpcError
 from .store import BlockRows, Store, block_rows
 
-MIN_NODE_VERSION = 250000  # getblock verbosity 3 with prevout data
+MIN_NODE_VERSION = 250000  # oldest supported release; verbosity 3 exists since 23.0
 
 
 class ScanError(RuntimeError):

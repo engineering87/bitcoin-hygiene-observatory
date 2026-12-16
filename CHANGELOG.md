@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - Database and report schema 7: nonce randomness (leading zero bits against a uniform nonce, by scheme and year), multisig composition (bare, P2SH, P2WSH, and tapscript policies with uncompressed, duplicate, and invalid keys), anchor and future witness outputs, mining rewards exposed when paid, holding time and exposure time before spend, and dust and uneconomical outputs. Matching report sections, dashboard panels, and report invariants. Schema 7 needs a fresh scan.
+- `bho status` reports the database schema version. The mainnet runbook covers schema upgrades, containers, and cloud virtual machines.
 - Contiguous, resumable block scanning from Bitcoin Core with a reorg guard, parallel worker processes, and RPC retries with backoff.
 - Refusal to scan pruned or still syncing nodes, and a hard failure on inputs without prevout data.
 - Compact storage for full history scans: hashed identifiers, height and position locators, delete-on-spend outputs, and deferred covering indexes.
@@ -17,7 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 - Extraction coverage per spent output class, low-R share, sighash distribution, monthly series, and signatures by input type per period.
 - `bho export`: redacted results bundles with a provenance manifest and SHA-256 checksums.
 - GitHub workflows for CI on Linux, Windows, and macOS, a regtest smoke test against Bitcoin Core, and tagged releases to PyPI.
-- Methodology document, results folder conventions, logo, and social preview image.
+- Methodology document, results folder conventions, logo (the secp256k1 curve under a lens), and social preview image.
 - `bho verify` cross-checks against `getchaintxstats` and `gettxoutsetinfo`, recorded in export manifests.
 - `bho diff` compares two reports; `bho site` builds a static dashboard with inline SVG charts, published by a Pages workflow.
 - Exposure by dormancy (time unspent).

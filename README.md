@@ -61,7 +61,8 @@ The project measures the health of the ecosystem without attacking it: the code 
 - **Signature and key practices.** High-S, low-R, non-strict DER, unsafe and non-standard sighash types, uncompressed keys, key reuse, trivially weak keys, and keys that are not valid curve points.
 - **Quantum exposure census.** Unspent value behind public keys that are already visible on chain, split by mechanism, output class, value range, and creation year, as a share of tracked value and of issued supply.
 - **Statistics, not anecdotes.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
-- **Built for a full history.** Parallel scanning, compact storage (about 130 bytes per signature with indexes), resumable runs, retries, and reorg protection.
+- **Population hygiene.** Nonce randomness against a uniform nonce, multisig policies and their key hygiene, anchor and future witness outputs, mining rewards exposed when paid, how long value stays exposed before it moves, and dust that is unlikely ever to migrate.
+- **Built for a full history.** Parallel scanning, compact storage (about 160 bytes per signature before indexes, measured on testnet4), resumable runs, retries, and reorg protection.
 - **Verifiable numbers.** `bho verify` cross-checks the census against figures the node computes itself (`getchaintxstats`, `gettxoutsetinfo`), and every published bundle records the result.
 - **Reproducible publication.** `bho export` writes redacted, checksummed result bundles; `bho site` turns them into a static dashboard; `bho diff` compares two runs.
 - **Engineered for trust.** Zero runtime dependencies, mypy strict, property-based fuzzing of every parser, 90% coverage gate, a regtest smoke test against Bitcoin Core, a weekly end to end run on the public testnet4 network with real wallets, report invariants checked on every run, a browser check of the dashboard, CodeQL, OpenSSF Scorecard, and signed build provenance for releases and container images.
@@ -78,7 +79,7 @@ The Observatory answers these questions with open code, a public rule catalog, a
 
 ## Quick start
 
-Requirements: Python 3.10 or later with SQLite 3.35 or later (any current Python build), and a fully synced, unpruned Bitcoin Core node, version 25.0 or later. `txindex` is not required.
+Requirements: Python 3.10 or later with SQLite 3.35 or later (any current Python build), and a fully synced, unpruned Bitcoin Core node, version 25.0 or later (tested with 31.1). `txindex` is not required.
 
 ```bash
 pip install .
@@ -101,7 +102,7 @@ The scan starts at genesis, stops six blocks below the tip, and resumes where it
 | Command | Purpose |
 | --- | --- |
 | `bho scan` | Fetch and decode blocks in parallel and store the census facts |
-| `bho status` | Show coverage, gaps, index state, and database size |
+| `bho status` | Show coverage, gaps, schema version, index state, and database size |
 | `bho report` | Evaluate rules and statistics; Markdown, JSON, or CSV |
 | `bho verify` | Cross-check the census against the node's own totals |
 | `bho export` | Write a redacted, checksummed results bundle for publication |
@@ -155,8 +156,11 @@ Every report is a census of every block in the range, opens with the chain state
 | Distributions | Signatures by input type and by sighash type |
 | Compromised keys | Keys whose private key anyone can compute (nonce reuse, known nonces, trivial keys) and the unspent value still locked to them |
 | Key usage | Keys by the number of transactions they signed, reuse shares, keys used with both ECDSA and Schnorr |
+| Nonce randomness | Leading zero bits of nonce commitments against a uniform random nonce, by scheme and year |
+| Multisig composition | Threshold policies in bare, P2SH, P2WSH, and tapscript form, with uncompressed, duplicate, and invalid keys |
+| Special outputs | Anchors, outputs to unassigned witness versions (spendable by anyone), and invalid version 0 programs (spendable by no one) |
 | Quantum exposure | By mechanism, class (with shares of tracked value), value range, creation year, dormancy, and how long keys have been public |
-| Quantum readiness | Exposure and its share of issued supply at every month and year end, what adds and removes exposure, new outputs, value in flight, concentration by key (top 1 to 1,000), and a migration capacity model |
+| Quantum readiness | Exposure and its share of issued supply at every month and year end, what adds and removes exposure, new outputs, value in flight, concentration by key (top 1 to 1,000), mining rewards exposed when paid, holding time and exposure time before spend, dust and uneconomical outputs, and a migration capacity model |
 | Series | All measures per UTC year and month with all-years totals, practice rates per year, and signatures by input type |
 
 Reports redact the inputs behind nonce findings by default. `--evidence full` adds input locators (and `--resolve-txids` turns them into `txid:vin`) for private coordinated disclosure. The JSON layout is in [docs/report-schema.md](docs/report-schema.md), and [docs/sample-report.md](docs/sample-report.md) shows a report built from the synthetic chain in the test suite.
@@ -178,7 +182,9 @@ flowchart LR
         store --> rules[rules<br/>documented queries]
         store --> stats[stats<br/>rates, distributions, series]
         rules --> report[report<br/>Markdown, JSON, CSV, bundles]
+        store --> hygiene[hygiene and quantum<br/>aggregate statistics]
         stats --> report
+        hygiene --> report
     end
 ```
 
@@ -192,6 +198,9 @@ flowchart LR
 | `scanner.py` | Node checks, contiguity, reorg guard, and the parallel scan loop |
 | `rules.py` | Rule catalog, evaluation, and the quantum exposure census |
 | `stats.py` | Coverage, rates, distributions, and series |
+| `security.py` | Value held by keys whose private key is publicly computable, and key usage |
+| `quantum.py` | Exposure history, flows, concentration, dormancy, and the migration model |
+| `hygiene.py` | Nonce randomness, multisig composition, special outputs, mining rewards, holding time, and dust |
 | `report.py` | Report assembly, rendering, and result bundles |
 | `verify.py` | Cross-checks against the node |
 | `diff.py` | Comparison of two reports |
@@ -203,7 +212,7 @@ flowchart LR
 - Signing keys in multisig and script path spends are not attributed, because that needs message digests; repeated nonces there are reported under KH-NR-003.
 - Keys revealed only inside scripts are not linked to key hash outputs of the same key, so the exposure figure is a lower bound.
 - Exposure covers outputs created inside the scanned range; partial scans say so in their caveats.
-- Throughput and database size are estimates until measured on mainnet (one to three days and roughly 400 to 600 GB for a full history; see the runbook).
+- Throughput and database size for mainnet are projections from a testnet4 run (two to three weeks with four workers and roughly 400 to 600 GB before indexes for a full history; see the runbook).
 
 ## Roadmap
 

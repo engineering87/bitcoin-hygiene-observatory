@@ -283,6 +283,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     with Store(args.db) as store:
         cov = store.coverage()
         cov["chain"] = store.get_meta("chain")
+        cov["schema_version"] = store.get_meta("schema_version")
         cov["indexes_ready"] = store.indexes_ready()
         cov["database_bytes"] = sum(
             p.stat().st_size

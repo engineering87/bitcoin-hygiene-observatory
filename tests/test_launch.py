@@ -26,7 +26,7 @@ from bho.cli import main
 from bho.report import REPORT_SCHEMA_VERSION, build_report
 from bho.rpc import RpcClient, RpcError
 from bho.scanner import ScanError, plan_scan, run_scan
-from bho.store import Store
+from bho.store import SCHEMA_VERSION, Store
 
 
 def _scan(path, node, workers):
@@ -188,6 +188,7 @@ def test_cli_status(tmp_path, capsys):
     assert main(["status", "--db", str(path)]) == 0
     status = json.loads(capsys.readouterr().out)
     assert status["blocks_scanned"] == 4 and status["indexes_ready"] is True
+    assert status["schema_version"] == SCHEMA_VERSION
 
 
 class _CoreLike(BaseHTTPRequestHandler):
