@@ -9,9 +9,11 @@ transaction per block, so the database never contains a gap.
 from __future__ import annotations
 
 import multiprocessing
+import os
+import shutil
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -114,11 +116,63 @@ def _worker_fetch(height: int) -> BlockRows:
     return fetch_rows(_WORKER_NODE, height)
 
 
+GB = 1024**3
+DISK_CHECK_EVERY = 50  # blocks between free space checks
+
+
+class DiskSpaceLow(ScanError):
+    """Free space fell below the limit; the scan stopped cleanly and can resume."""
+
+
+def database_bytes(path: str) -> int:
+    """Size of a SQLite database with its write-ahead log."""
+    return sum(os.path.getsize(p) for p in (path, f"{path}-wal") if os.path.exists(p))
+
+
+class _DiskGuard:
+    """Stop the scan before a disk fills up.
+
+    Bitcoin Core shuts itself down when its disk is nearly full, and SQLite
+    cannot finish a write on a full disk. Checking the database folder and
+    any watched folder (such as the node's data folder) every few blocks
+    stops the scan while both still have room, so the same command resumes.
+    """
+
+    def __init__(self, db_path: str, watch: Sequence[str], min_free: int):
+        folder = os.path.dirname(os.path.abspath(db_path))
+        self.paths = list(dict.fromkeys([folder, *[os.path.abspath(p) for p in watch]]))
+        self.min_free = min_free
+
+    def lowest(self) -> tuple[str, int]:
+        free = [(p, shutil.disk_usage(p).free) for p in self.paths]
+        return min(free, key=lambda item: item[1])
+
+    def check(self) -> None:
+        if self.min_free <= 0:
+            return
+        path, free = self.lowest()
+        if free < self.min_free:
+            raise DiskSpaceLow(
+                f"stopped: {free / GB:.1f} GB free on the disk of {path}, below the "
+                f"{self.min_free / GB:.1f} GB minimum. Every block so far is saved. Free space "
+                "or move the database, then run the same command to resume."
+            )
+
+
 class _Progress:
-    def __init__(self, plan: ScanPlan, every: int, report: Callable[[str], None]):
+    def __init__(
+        self,
+        plan: ScanPlan,
+        every: int,
+        report: Callable[[str], None],
+        db_path: str,
+        guard: _DiskGuard,
+    ):
         self.plan = plan
         self.every = max(1, every)
         self.report = report
+        self.db_path = db_path
+        self.guard = guard
         self.began = time.monotonic()
         self.written = 0
         self.signatures = 0
@@ -126,16 +180,20 @@ class _Progress:
     def tick(self, rows: BlockRows) -> None:
         self.written += 1
         self.signatures += len(rows.signatures)
+        if self.written % DISK_CHECK_EVERY == 0:
+            self.guard.check()
         if self.written % self.every:
             return
         elapsed = max(time.monotonic() - self.began, 1e-9)
         rate = self.written / elapsed
         remaining = self.plan.stop - rows.height
         eta_h = remaining / rate / 3600 if rate else float("inf")
+        _, free = self.guard.lowest()
         self.report(
             f"height {rows.height}: {self.written} blocks, {self.signatures:,} signatures, "
             f"{rate:.2f} blocks/s, {remaining} blocks left (rate so far suggests "
-            f"{eta_h:.1f} h; later blocks are larger, so expect longer)"
+            f"{eta_h:.1f} h; later blocks are larger, so expect longer); database "
+            f"{database_bytes(self.db_path) / GB:.2f} GB, {free / GB:.1f} GB free"
         )
 
 
@@ -146,17 +204,23 @@ def run_scan(
     progress: Callable[[str], None] | None = None,
     progress_every: int = 500,
     workers: int = 1,
+    min_free_bytes: int = 0,
+    watch_paths: Sequence[str] = (),
 ) -> int:
     """Scan the planned range and return the number of blocks written.
 
     With ``workers`` above 1 the node object must be picklable; each worker
-    process receives its own copy.
+    process receives its own copy. With ``min_free_bytes`` the scan stops
+    with :class:`DiskSpaceLow` when the database disk, or the disk of any of
+    ``watch_paths``, has less free space than that.
     """
     report = progress or (lambda msg: print(msg, file=sys.stderr, flush=True))
     if plan.start > plan.stop:
         return 0
+    guard = _DiskGuard(store.path, watch_paths, min_free_bytes)
+    guard.check()
     store.drop_indexes()
-    tracker = _Progress(plan, progress_every, report)
+    tracker = _Progress(plan, progress_every, report, store.path, guard)
     heights = range(plan.start, plan.stop + 1)
 
     if workers <= 1:
@@ -192,7 +256,21 @@ def run_scan(
                 if following is not None:
                     pending[following] = pool.submit(_worker_fetch, following)
         except BaseException:
-            for future in pending.values():
-                future.cancel()
+            _stop_workers(pool, pending)
             raise
     return tracker.written
+
+
+def _stop_workers(pool: ProcessPoolExecutor, pending: dict[int, Future[BlockRows]]) -> None:
+    """Stop at once: queued blocks are dropped and running workers end.
+
+    Without this, leaving the pool waits for every running worker to finish
+    its own RPC retries, which can take many minutes when the node is down.
+    Nothing is lost: blocks are written only by this process, in order.
+    """
+    for future in pending.values():
+        future.cancel()
+    processes = getattr(pool, "_processes", None) or {}
+    for process in list(processes.values()):
+        process.terminate()
+    pool.shutdown(wait=False, cancel_futures=True)

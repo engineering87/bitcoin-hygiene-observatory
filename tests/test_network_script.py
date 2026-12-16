@@ -50,13 +50,14 @@ def _run(tmp_path: Path, **extra: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_network_script_handles_a_node_that_overshoots_the_target(tmp_path):
-    done = _run(tmp_path)
+    done = _run(tmp_path, DBDIR=str(tmp_path / "db"))
     output = done.stdout + done.stderr
     assert done.returncode == 0, output
     assert "NETWORK TEST PASSED: testnet4 heights 0 to 1" in output
     work = tmp_path / "work"
     bundle = work / "results" / "testnet4-0-1"
     assert (bundle / "manifest.json").is_file()
+    assert (tmp_path / "db" / "census.sqlite").is_file()  # the database honours DBDIR
     assert (work / "site" / "testnet4-0-1" / "index.html").is_file()
     assert not (work / "full.json").exists(), "full evidence must not stay in the work folder"
     # The node stopped at height 2, the scan and the UTXO comparison at 1.

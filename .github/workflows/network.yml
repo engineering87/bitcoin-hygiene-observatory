@@ -17,8 +17,8 @@ on:
         options: [testnet4, signet]
         default: testnet4
       height:
-        description: Last block to sync and scan
-        default: "30000"
+        description: Last block to sync and scan (testnet4 blocks get much larger after 50000)
+        default: "50000"
 
 permissions:
   contents: read
@@ -30,7 +30,7 @@ concurrency:
 env:
   BITCOIN_VERSION: "31.1"
   NETWORK: ${{ inputs.network || 'testnet4' }}
-  HEIGHT: ${{ inputs.height || '30000' }}
+  HEIGHT: ${{ inputs.height || '50000' }}
 
 jobs:
   network:
@@ -53,9 +53,13 @@ jobs:
           echo "${PWD}/bitcoin-${BITCOIN_VERSION}/bin" >> "${GITHUB_PATH}"
       - run: pip install . playwright pillow
       - run: python -m playwright install --with-deps chromium
-      - name: Use the larger temporary disk for the chain
+      - name: Free disk space and split the node and the database across disks
         run: |
           set -euo pipefail
+          df -h / /mnt || true
+          # Preinstalled toolchains this job does not use.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
           if sudo mkdir -p /mnt/bho 2>/dev/null; then
             sudo chown "$(id -u):$(id -g)" /mnt/bho
             echo "WORK=/mnt/bho" >> "${GITHUB_ENV}"
@@ -63,6 +67,9 @@ jobs:
             mkdir -p "${RUNNER_TEMP}/bho"
             echo "WORK=${RUNNER_TEMP}/bho" >> "${GITHUB_ENV}"
           fi
+          # The node stays on the temporary disk, the database goes to the root disk.
+          mkdir -p "${RUNNER_TEMP}/census"
+          echo "DBDIR=${RUNNER_TEMP}/census" >> "${GITHUB_ENV}"
           df -h / /mnt || true
       - name: Sync, scan, verify, report, export, and check
         run: bash scripts/network_test.sh

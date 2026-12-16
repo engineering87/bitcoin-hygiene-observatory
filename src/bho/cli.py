@@ -14,7 +14,7 @@ from .extract import MissingPrevoutError
 from .report import build_report, export_bundle, render_csv, render_markdown, resolve_locators
 from .rpc import RpcClient, RpcError, credentials_from_env, read_cookie
 from .rules import CATALOG
-from .scanner import ScanError, plan_scan, run_scan
+from .scanner import GB, DiskSpaceLow, ScanError, plan_scan, run_scan
 from .site import build_site
 from .store import Store
 from .verify import run_checks
@@ -62,6 +62,19 @@ def _parser() -> argparse.ArgumentParser:
     )
     scan.add_argument("--sqlite-cache-mb", type=int, default=256)
     scan.add_argument("--progress-every", type=int, default=500)
+    scan.add_argument(
+        "--min-free-gb",
+        type=float,
+        default=2.0,
+        help="stop cleanly when a watched disk has less free space (default 2; 0 disables)",
+    )
+    scan.add_argument(
+        "--watch-disk",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="also watch the disk of PATH, such as the node data folder (repeatable)",
+    )
 
     rep = sub.add_parser("report", help="evaluate rules and write a report")
     rep.add_argument("--db", required=True)
@@ -151,9 +164,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             file=sys.stderr,
             flush=True,
         )
-        written = run_scan(
-            node, store, plan, progress_every=args.progress_every, workers=args.workers
-        )
+        try:
+            written = run_scan(
+                node,
+                store,
+                plan,
+                progress_every=args.progress_every,
+                workers=args.workers,
+                min_free_bytes=int(args.min_free_gb * GB),
+                watch_paths=args.watch_disk,
+            )
+        except DiskSpaceLow as exc:
+            print(str(exc), file=sys.stderr)
+            return 3
     print(f"done: {written} blocks written to {args.db}")
     return 0
 

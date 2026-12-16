@@ -17,6 +17,8 @@
 #   NETWORK  testnet4 (default) or signet
 #   HEIGHT   last block to sync and scan (default 30000)
 #   WORK     work directory (default: a new temporary directory)
+#   DBDIR    folder for the census database (default: WORK); put it on
+#            another disk than the node when space is tight
 #   WORKERS  scan worker processes (default 4)
 #   POLL     seconds between progress lines while syncing (default 60)
 #
@@ -40,8 +42,10 @@ case "$NETWORK" in
   *) echo "NETWORK must be testnet4 or signet" >&2; exit 2 ;;
 esac
 
+DBDIR="${DBDIR:-$WORK}"
 DATADIR="$WORK/node"
-DB="$WORK/census.sqlite"
+DB="$DBDIR/census.sqlite"
+mkdir -p "$DBDIR"
 RUN="$NETWORK-0-$HEIGHT"
 mkdir -p "$DATADIR"
 cli() { bitcoin-cli "$FLAG" -datadir="$DATADIR" "$@"; }
@@ -132,9 +136,12 @@ if info["initialblockdownload"]:
 
 RPC=(--rpc-url "http://127.0.0.1:$PORT" --rpc-cookie "$DATADIR/$SUB/.cookie")
 
+df -h "$DATADIR" "$DBDIR" || true
 echo "== bho scan"
+# --watch-disk stops the scan before the node's disk fills up: Bitcoin Core
+# shuts itself down when it runs out of space.
 bho scan --db "$DB" "${RPC[@]}" --to "$HEIGHT" --min-confirmations 1 --workers "$WORKERS" \
-  --progress-every 5000
+  --progress-every 5000 --watch-disk "$DATADIR"
 echo "== bho verify"
 bho verify --db "$DB" "${RPC[@]}"
 bho verify --db "$DB" "${RPC[@]}" --json > "$WORK/verify.json"

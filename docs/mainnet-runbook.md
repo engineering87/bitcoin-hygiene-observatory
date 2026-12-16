@@ -53,7 +53,8 @@ It must print `NETWORK TEST PASSED`. Delete the work directory afterwards.
 
 ```bash
 TIP=$(bitcoin-cli getblockcount)
-bho scan --db pilot.sqlite --from $((TIP - 52560)) --workers 4
+bho scan --db pilot.sqlite --from $((TIP - 52560)) --workers 4 \
+  --watch-disk ~/.bitcoin
 bho status --db pilot.sqlite
 bho report --db pilot.sqlite --format markdown --output pilot.md
 ```
@@ -67,7 +68,7 @@ The pilot already answers the question of current practice: rates of high-S sign
 ```bash
 export SQLITE_TMPDIR=/data/bho-tmp   # optional, defaults to the database folder
 tmux new -s bho
-bho scan --db /data/census.sqlite --workers 4 2>&1 | tee -a scan.log
+bho scan --db /data/census.sqlite --workers 4 --watch-disk ~/.bitcoin 2>&1 | tee -a scan.log
 ```
 
 - The scan starts at genesis on a new database and stops six blocks below the tip.
@@ -75,6 +76,8 @@ bho scan --db /data/census.sqlite --workers 4 2>&1 | tee -a scan.log
 - Node restarts and timeouts are retried automatically with backoff (up to about 8 minutes per call).
 - Estimated duration: one to three days with four workers. Early blocks are tiny, so the progress rate falls as the scan reaches recent years.
 - Estimated database size: 130 to 150 bytes per signature including indexes, plus key hash and unspent output tables. With 2.5 to 3.5 billion signatures this is roughly 400 to 600 GB. Verify against the pilot.
+
+Each progress line shows the database size and the lowest free space across the watched disks. The scan stops cleanly, with exit status 3, when the database disk or the disk of a `--watch-disk` folder falls below `--min-free-gb` (2 GB by default). Bitcoin Core shuts itself down when its own disk runs out, so watch the node's data folder too if it shares a disk with anything that grows. Every block written before the stop is kept: free space or move the database, then run the same command to resume.
 
 ## 6. Verify
 
