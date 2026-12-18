@@ -106,9 +106,12 @@ def check(report: dict[str, Any]) -> list[str]:
         and scenarios[("exposed", first)]["value_sats"] == exposed["value_sats"],
         "migration model and exposure rule disagree on exposed outputs",
     )
+    # Burned outputs (invalid keys) are tracked but can never move, so the model leaves them out.
+    movable = tracked["value_sats"] - qx["burned_invalid_key_total"]["value_sats"]
     expect(
-        scenarios[("all tracked", first)]["value_sats"] == tracked["value_sats"],
-        "migration model and exposure rule disagree on tracked value",
+        scenarios[("tracked, valid keys", first)]["value_sats"] == movable,
+        f"migration model covers {scenarios[('tracked, valid keys', first)]['value_sats']}, "
+        f"tracked minus burned is {movable}",
     )
 
     # Keys.

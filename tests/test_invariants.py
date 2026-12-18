@@ -22,6 +22,7 @@ _spec.loader.exec_module(invariants)
 
 CHAINS = {
     "census": test_census.node_for_chain,
+    "burned": test_hygiene.burned_chain,
     "hygiene": test_hygiene.chain,
     "quantum": test_quantum.chain,
     "security": test_security.chain,

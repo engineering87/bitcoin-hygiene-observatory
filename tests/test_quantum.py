@@ -188,7 +188,7 @@ def test_migration_model(tmp_path):
     tracked_ten = next(
         s
         for s in migration["scenarios"]
-        if s["set"] == "all tracked" and s["threshold"] == "10 BTC and above"
+        if s["set"] == "tracked, valid keys" and s["threshold"] == "10 BTC and above"
     )
     assert tracked_ten["outputs"] == 3  # 50, 20, and 27.8 BTC
     costs = {c["scheme"]: c for c in migration["post_quantum_spend_cost"]}

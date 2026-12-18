@@ -1,5 +1,3 @@
-> This sample comes from the synthetic regtest chain in `tests/test_census.py`. It contains deliberately planted defects and says nothing about mainnet. The test keys are small scalars by construction, so KH-KEY-003 flags every key.
-
 # Bitcoin Hygiene Observatory report
 
 - Tool: bitcoin-hygiene-observatory 0.1.0
@@ -334,7 +332,7 @@ Unspent P2PK coinbase outputs created before 2011: 0 outputs, 0.00000000 BTC, al
 
 ### Migration capacity model
 
-Days of block space needed to move outputs into post-quantum outputs, one output per transaction, at three shares of block space.
+Days of block space needed to move outputs into post-quantum outputs, one output per transaction, at three shares of block space. Outputs locked to a point that is not on the curve are left out: no one can move them.
 
 | Set | Outputs | Count | Value | Full blocks | 100% of blocks | 25% | 10% |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -342,10 +340,10 @@ Days of block space needed to move outputs into post-quantum outputs, one output
 | exposed | 0.01 BTC and above | 4 | 35.40000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
 | exposed | 1 BTC and above | 2 | 34.00000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
 | exposed | 10 BTC and above | 1 | 25.00000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
-| all tracked | all outputs | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
-| all tracked | 0.01 BTC and above | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
-| all tracked | 1 BTC and above | 4 | 74.80000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
-| all tracked | 10 BTC and above | 2 | 63.90000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
+| tracked, valid keys | all outputs | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| tracked, valid keys | 0.01 BTC and above | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| tracked, valid keys | 1 BTC and above | 4 | 74.80000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| tracked, valid keys | 10 BTC and above | 2 | 63.90000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
 
 Cost of spending a post-quantum output afterwards (one input, two outputs):
 

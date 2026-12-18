@@ -806,7 +806,8 @@ def _readiness_section(q: dict[str, Any]) -> list[str]:
         "### Migration capacity model",
         "",
         "Days of block space needed to move outputs into post-quantum outputs, one output per "
-        "transaction, at three shares of block space.",
+        "transaction, at three shares of block space. Outputs locked to a point that is not "
+        "on the curve are left out: no one can move them.",
         "",
         "| Set | Outputs | Count | Value | Full blocks | 100% of blocks | 25% | 10% |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",

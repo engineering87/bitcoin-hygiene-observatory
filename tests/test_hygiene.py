@@ -296,3 +296,36 @@ def test_report_sections_render(tmp_path):
     ):
         assert heading in md, heading
     assert "| p2wsh | 1 |" in md
+
+
+def burned_chain() -> FakeNode:
+    """A P2PK output to a point that is not on the curve: tracked, burned, never movable.
+
+    testnet4 has such outputs; the synthetic chains had none, so CI on testnet4 was the
+    first to see that the migration model leaves burned value out of "tracked".
+    """
+    cb = coinbase(
+        "b0",
+        [
+            vout(0, p2pk_script(not_a_point()), "7"),
+            vout(1, p2pk_script(pubkey(41)), "3"),
+            vout(2, p2pkh_script(h160_stub(pubkey(42))), "40"),
+        ],
+    )
+    return FakeNode([[cb]], times=TIMES[:1])
+
+
+def test_burned_value_is_tracked_but_not_movable(tmp_path):
+    node = burned_chain()
+    with Store(tmp_path / "b.sqlite") as store:
+        run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        r = build_report(store)
+    qx = next(rule for rule in r["rules"] if rule["id"] == "KH-QX-001")["result"]
+    assert qx["burned_invalid_key_total"]["value_sats"] == 7 * BTC
+    assert qx["tracked_unspent_total"]["value_sats"] == 50 * BTC
+    movable = {
+        s["set"]: s["value_sats"]
+        for s in r["quantum"]["migration"]["scenarios"]
+        if s["threshold"] == "all outputs"
+    }
+    assert movable == {"exposed": 3 * BTC, "tracked, valid keys": 43 * BTC}

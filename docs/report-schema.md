@@ -105,7 +105,7 @@ Monetary values are integers in satoshis. Consumers must not rely on key order i
 | `early_coinbase_p2pk` | Unspent P2PK coinbase outputs created before 2011: `outputs`, `value_sats` |
 | `whole_set_dormancy` | All tracked unspent value by time unspent, with the exposed part |
 | `exposure_age` | Exposed unspent value by how long its key has been public (`exposed_for`, `outputs`, `value_sats`, `by_design_value_sats`, `by_reuse_value_sats`). Exposure starts at creation for P2PK, bare multisig, and Taproot, and at the later of creation and the first reveal of the key or script hash for the other classes |
-| `migration` | `scenarios` (`set`, `threshold`, `outputs`, `value_sats`, `vbytes_inputs_only`, `vbytes_one_output_per_transaction`, `full_blocks`, and `days_of_blocks` at 100%, 25%, and 10% of block space), `post_quantum_spend_cost` (`scheme`, `public_key_bytes`, `signature_bytes`, `input_vbytes`, `one_input_two_output_tx_vbytes`, `transactions_per_block`, `throughput_vs_today` relative to Schnorr), and `assumptions` |
+| `migration` | `scenarios` (`set` is `exposed` or `tracked, valid keys`, which leaves out outputs to invalid keys because no one can move them; `threshold`, `outputs`, `value_sats`, `vbytes_inputs_only`, `vbytes_one_output_per_transaction`, `full_blocks`, and `days_of_blocks` at 100%, 25%, and 10% of block space), `post_quantum_spend_cost` (`scheme`, `public_key_bytes`, `signature_bytes`, `input_vbytes`, `one_input_two_output_tx_vbytes`, `transactions_per_block`, `throughput_vs_today` relative to Schnorr), and `assumptions` |
 
 The yearly and monthly CSV files carry the main series as `q_` columns.
 
