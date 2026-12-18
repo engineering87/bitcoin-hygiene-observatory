@@ -22,7 +22,7 @@ from typing import Any
 from .quantum import INPUT_VBYTES
 from .store import INHERENT_CLASSES, NONCE_BITS_CAP, SPEND_AGE_BUCKETS
 
-NONCE_THRESHOLDS = (8, 16, 24, 32)
+NONCE_THRESHOLDS = (8, 16, 24)
 YEARLY_NONCE_THRESHOLD = 16
 DUST_RELAY_SAT_PER_VB = 3  # Bitcoin Core default -dustrelayfee (3,000 sat/kvB)
 UNECONOMICAL_FEE_RATES = (10, 50)  # sat/vB
@@ -81,11 +81,17 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
         total = sum(int(v) for v in histogram.values())
         if not total:
             continue
+        # Nonces with NONCE_BITS_CAP or more zero bits are deliberate or known
+        # (k = 1/2 and other puzzle nonces, KH-NR-004 and KH-NR-005), often
+        # reused thousands of times. They are reported by the rules and left
+        # out of the randomness test, which would otherwise measure them.
+        short = int(histogram.get(NONCE_BITS_CAP, 0))
+        tested = {z: v for z, v in histogram.items() if z < NONCE_BITS_CAP}
 
-        def at_least(k: int, hist: dict[int, int] = histogram) -> int:
+        def at_least(k: int, hist: dict[int, int] = tested) -> int:
             return sum(int(v) for z, v in hist.items() if z >= k)
 
-        base = at_least(1) if scheme == "ecdsa" else total
+        base = at_least(1) if scheme == "ecdsa" else total - short
         tests = []
         for k in NONCE_THRESHOLDS:
             expected = base * 2.0 ** (-(k - 1) if scheme == "ecdsa" else -k)
@@ -103,6 +109,7 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
             )
         by_scheme[scheme] = {
             "signatures": total,
+            "short_nonce_signatures": short,
             "baseline_signatures": base,
             "baseline": "signatures with r below 2^255" if scheme == "ecdsa" else "all",
             "histogram": [
@@ -116,6 +123,7 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
         "SUM(CASE WHEN n.zero_bits >= 1 THEN n.signatures ELSE 0 END), "
         f"SUM(CASE WHEN n.zero_bits >= {YEARLY_NONCE_THRESHOLD} THEN n.signatures ELSE 0 END) "
         "FROM nonce_bits n JOIN scanned_blocks b ON b.height = n.height "
+        f"WHERE n.zero_bits < {NONCE_BITS_CAP} "
         "GROUP BY 1, 2 ORDER BY 1, 2"
     ):
         k = YEARLY_NONCE_THRESHOLD
@@ -136,8 +144,11 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
         "cap": NONCE_BITS_CAP,
         "note": (
             f"Zero bits are counted up to {NONCE_BITS_CAP}; the last bucket means "
-            f"{NONCE_BITS_CAP} or more. Known nonces (KH-NR-004, such as k = 1/2) fall in it. "
-            "A z score above about 4 is very unlikely by chance."
+            f"{NONCE_BITS_CAP} or more. Those nonces are known or deliberately short (k = 1/2 "
+            "and puzzle transactions, KH-NR-004 and KH-NR-005) and are left out of the tests "
+            "and the yearly series. A z score above about 4 is very unlikely by chance; a "
+            "nonce reused many times counts each time, so read a high score together with "
+            "KH-NR-001."
         ),
     }
 

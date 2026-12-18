@@ -338,6 +338,10 @@ def _nonce_randomness_section(nr: dict[str, Any]) -> list[str]:
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for scheme, data in nr["by_scheme"].items():
+        lines.append(
+            f"| {scheme} | 32 bits or more, left out | "
+            f"{data.get('short_nonce_signatures', 0):,} | | | |"
+        )
         for t in data["tests"]:
             ratio = "n/a" if t["ratio"] is None else f"{t['ratio']:,.2f}"
             z = "n/a" if t["z_score"] is None else f"{t['z_score']:,.1f}"

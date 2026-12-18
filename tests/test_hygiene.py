@@ -239,7 +239,10 @@ def test_nonce_histogram_counts_every_signature(tmp_path):
         == (r["statistics"]["signatures"]["signatures"])
     )
     for scheme in nr.values():
-        assert [t["at_least_zero_bits"] for t in scheme["tests"]] == [8, 16, 24, 32]
+        assert [t["at_least_zero_bits"] for t in scheme["tests"]] == [8, 16, 24]
+        assert scheme["short_nonce_signatures"] == sum(
+            h["signatures"] for h in scheme["histogram"] if h["zero_bits"] >= 32
+        )
 
 
 def test_age_buckets_on_a_long_chain(tmp_path):

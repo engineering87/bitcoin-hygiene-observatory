@@ -243,6 +243,10 @@ def test_short_and_known_nonce_findings_render(tmp_path):
         md = render_markdown(report)
         assert "## KH-NR-005" in md and "p2pkh 1" in md
         assert "## KH-NR-004" in md
+        ecdsa = report["statistics"]["nonce_randomness"]["by_scheme"]["ecdsa"]
+        assert ecdsa["short_nonce_signatures"] == 1
+        assert all(t["observed"] == 0 for t in ecdsa["tests"])  # left out of the tests
+        assert "32 bits or more, left out | 1 |" in md
 
 
 def test_every_rule_renders_with_findings(tmp_path):

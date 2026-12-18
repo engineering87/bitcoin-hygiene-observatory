@@ -168,16 +168,16 @@ Leading zero bits of every nonce commitment, against a uniform random nonce. Sma
 
 | Scheme | At least | Observed | Expected | Ratio | z score |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| ecdsa | 32 bits or more, left out | 0 | | | |
 | ecdsa | 8 bits | 0 | 0.03 | 0.00 | -0.2 |
 | ecdsa | 16 bits | 0 | 0.00 | 0.00 | -0.0 |
 | ecdsa | 24 bits | 0 | 0.00 | 0.00 | -0.0 |
-| ecdsa | 32 bits | 0 | 0.00 | 0.00 | -0.0 |
+| schnorr | 32 bits or more, left out | 0 | | | |
 | schnorr | 8 bits | 0 | 0.00 | 0.00 | -0.1 |
 | schnorr | 16 bits | 0 | 0.00 | 0.00 | -0.0 |
 | schnorr | 24 bits | 0 | 0.00 | 0.00 | -0.0 |
-| schnorr | 32 bits | 0 | 0.00 | 0.00 | -0.0 |
 
-_Zero bits are counted up to 32; the last bucket means 32 or more. Known nonces (KH-NR-004, such as k = 1/2) fall in it. A z score above about 4 is very unlikely by chance._
+_Zero bits are counted up to 32; the last bucket means 32 or more. Those nonces are known or deliberately short (k = 1/2 and puzzle transactions, KH-NR-004 and KH-NR-005) and are left out of the tests and the yearly series. A z score above about 4 is very unlikely by chance; a nonce reused many times counts each time, so read a high score together with KH-NR-001._
 
 ## Multisig composition
 

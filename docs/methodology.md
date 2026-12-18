@@ -38,7 +38,12 @@ An unspent output counts as exposed when its public key is visible on chain: by 
 
 ## Known limitations
 
-- Keys revealed only inside scripts are not linked to key hash outputs of the same key, so exposure is a lower bound.
+- A key hash output counts as exposed only when the same hash was revealed by a spend. The same public key made visible another way does not expose it: a P2PK output or a Taproot key does not expose P2PKH or P2WPKH outputs to that key, a compressed key does not expose a P2PKH output to its uncompressed form, a P2PKH spend does not expose P2SH-P2WPKH outputs to the same key, and keys inside revealed scripts are not linked to key hash outputs. Exposure is therefore a lower bound. Gifts sent to the P2PKH address of the genesis key are one visible case: the key is public, the census counts them as hash protected.
+- Keys in the hybrid encoding (prefix 06 or 07), valid in early consensus, are not recognized: their outputs are counted as untracked.
+- Multisig composition counts `OP_CHECKMULTISIG` policies with up to 16 keys and tapscript policies in the `CHECKSIGADD` form with up to 16 keys. Larger policies, chains of `CHECKSIGVERIFY`, and aggregated keys (MuSig2, FROST), which look like single keys on chain, are not counted. Each spend counts once, so a policy spent many times counts many times.
+- A nonce reused many times counts each time in the nonce randomness test; read a high score together with KH-NR-001.
+- The two duplicate coinbase transactions of 2010 (BIP30) keep the height of their first occurrence; Bitcoin Core keeps the second. Values and counts are unaffected.
+- Block timestamps are not monotonic. A block timestamped before its predecessor across a month boundary can shift a month-end snapshot by a block or two.
 - Signing keys in multisig and script path spends are not attributed; repeated nonces there are reported separately (KH-NR-003).
 - The table of publicly known nonces and keys covers `k` from 1 to 1024 and `k = 1/2`.
 - Scans that do not start at genesis miss earlier signatures and outputs; reports state this as a caveat.
