@@ -83,7 +83,7 @@ def schnorr_like(k: int, s: int, sighash: int | None = None) -> bytes:
 
 
 def h160_stub(data: bytes) -> bytes:
-    """Deterministic 20 byte stand in for HASH160 (the tool never hashes keys)."""
+    """Deterministic 20 byte stand in for HASH160, where the real hash does not matter."""
     return hashlib.sha256(data).digest()[:20]
 
 

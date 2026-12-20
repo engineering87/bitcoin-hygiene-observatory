@@ -201,7 +201,7 @@ flowchart LR
 
 ## Limitations
 
-- Signing keys in multisig and script path spends are not attributed, because that needs message digests; repeated nonces there are reported under KH-NR-003.
+- Signing keys in legacy multisig and in script path leaves of unusual shape are not attributed, because that needs message digests; repeated nonces there are reported under KH-NR-003. Script path leaves that start with their signature checks (single key, inscription envelopes, `CHECKSIGVERIFY` chains, `CHECKSIGADD` policies) are attributed by stack position.
 - Exposure follows the public point across P2PK, Taproot, P2PKH (compressed and uncompressed), P2WPKH, and P2SH-P2WPKH, but not into single-key P2SH or P2WSH scripts or the uncompressed form of keys seen only compressed, so the exposure figure is a lower bound.
 - Biased secret nonces are not detected: that needs the signed message digests, which the tool never computes.
 - Exposure covers outputs created inside the scanned range; partial scans say so in their caveats.
@@ -213,7 +213,6 @@ flowchart LR
 - UTXO snapshot ingestion (`dumptxoutset`) for an exposure census without a full history scan.
 - A follow mode with manual pruning, so that the node does not need to keep the full chain.
 - A raw block file reader for faster scans.
-- Key attribution for script path and multisig spends where possible without computing digests.
 - Periodic reference results with pinned tool and node versions.
 
 ## Ethics and security

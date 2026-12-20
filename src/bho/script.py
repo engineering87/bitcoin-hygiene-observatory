@@ -208,6 +208,41 @@ def single_key_tapscript(script: bytes) -> bytes | None:
     return None
 
 
+def tapscript_key_chain(script: bytes) -> list[bytes]:
+    """Keys checked in order by a tapscript that starts with signature checks.
+
+    Matches ``(<key> CHECKSIGVERIFY)* <key> CHECKSIG`` or a chain that ends
+    in ``CHECKSIGVERIFY``, followed by anything without further signature
+    checks: inscription envelopes, timelocks, or hash locks. The n-th key
+    checks the n-th stack item from the top, so signatures can be attributed
+    exactly. Returns an empty list for any other shape.
+    """
+    ops = decode(script)
+    if ops is None:
+        return []
+    keys: list[bytes] = []
+    i = 0
+    while i + 1 < len(ops):
+        push, check = ops[i], ops[i + 1]
+        if push.data is None or len(push.data) != 32 or check.data is not None:
+            break
+        if check.opcode == OP_CHECKSIGVERIFY:
+            keys.append(push.data)
+            i += 2
+            continue
+        if check.opcode == OP_CHECKSIG:
+            keys.append(push.data)
+            i += 2
+        break
+    rest = ops[i:]
+    if any(
+        op.data is None and op.opcode in (OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKSIGADD)
+        for op in rest
+    ):
+        return []
+    return keys
+
+
 def single_key_witness_script(script: bytes) -> bytes | None:
     """Return the key of a ``<pubkey> OP_CHECKSIG`` witness script, if any."""
     c = classify(script)

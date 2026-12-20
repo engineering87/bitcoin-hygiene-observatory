@@ -29,6 +29,7 @@ def test_script_functions_never_raise(data):
     sc.has_checksig(data)
     sc.count_checksig(data)
     sc.single_key_tapscript(data)
+    assert all(len(k) == 32 for k in sc.tapscript_key_chain(data))
     sc.single_key_witness_script(data)
     sc.witness_program(data)
     assert sc.special_output(data) in (

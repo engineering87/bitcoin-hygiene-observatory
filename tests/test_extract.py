@@ -116,6 +116,46 @@ def test_taproot_key_and_script_path():
     assert facts.signatures[2].pubkey == leaf_key
 
 
+def test_tapscript_signatures_are_attributed_by_stack_position():
+    """Key i of a chain or a CHECKSIGADD policy checks the i-th item from the top."""
+    out_key = xonly(40)
+    k1, k2, k3 = xonly(61), xonly(62), xonly(63)
+    control = b"\xc0" + bytes(32)
+    # An inscription: one key check, then an envelope that checks nothing.
+    envelope = push(k1) + b"\xac" + b"\x00\x63" + push(b"ord") + push(b"x" * 80) + b"\x68"
+    inscription = vin(
+        PREV, 0, p2tr_script(out_key), witness=[schnorr_like(910, 1), envelope, control]
+    )
+    # A 2-of-2 chain with a timelock: the top item is k1's signature.
+    chain = push(k1) + b"\xad" + push(k2) + b"\xac" + b"\x52\xb2"
+    chained = vin(
+        PREV,
+        1,
+        p2tr_script(out_key),
+        witness=[schnorr_like(912, 2), schnorr_like(911, 2), chain, control],
+    )
+    # 2-of-3 CHECKSIGADD where k2 did not sign.
+    policy = push(k1) + b"\xac" + push(k2) + b"\xba" + push(k3) + b"\xba" + b"\x52\x9c"
+    added = vin(
+        PREV,
+        2,
+        p2tr_script(out_key),
+        witness=[schnorr_like(915, 3), b"", schnorr_like(913, 3), policy, control],
+    )
+    # A second check hidden after the envelope: not attributed by position.
+    tricky = push(k1) + b"\xac" + b"\x75" + push(k2) + b"\xac"
+    ambiguous = vin(PREV, 3, p2tr_script(out_key), witness=[schnorr_like(916, 4), tricky, control])
+    facts = extract_transaction(tx("tap", [inscription, chained, added, ambiguous], []), 1)
+    by_nonce = {s.signature.nonce: s.pubkey for s in facts.signatures}
+    assert by_nonce[xonly(910)] == k1
+    assert by_nonce[xonly(911)] == k1 and by_nonce[xonly(912)] == k2
+    assert by_nonce[xonly(913)] == k1 and by_nonce[xonly(915)] == k3
+    assert by_nonce[xonly(916)] is None
+    assert facts.multisig == {("tapscript", 2, 2, False, False, False): 1} | {
+        ("tapscript", 2, 3, False, False, False): 1
+    }
+
+
 def test_sighash_single_bug_flag():
     pk = pubkey(50)
     h = h160_stub(pk)

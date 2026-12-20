@@ -265,9 +265,20 @@ def _taproot_input(col: _Collector, output_key: bytes, witness: list[bytes]) -> 
     budget = sc.count_checksig(tapscript)
     if budget == 0:
         return
-    single = sc.single_key_tapscript(tapscript)
-    if single is not None and len(stack) == 3:
-        col.add(parse_schnorr(stack[0]), single, "p2tr-script", legacy=False)
+    # Key i of a CHECKSIG chain or a CHECKSIGADD policy checks the i-th stack
+    # item from the top, just below the script; an empty item is a key that
+    # did not sign.
+    signers = sc.tapscript_key_chain(tapscript)
+    if len(signers) > 1:
+        record_multisig(col.tx, "tapscript", sc.Multisig(len(signers), tuple(signers)))
+    elif policy is not None and len(policy.keys[0]) == 32:
+        signers = list(policy.keys)
+    items = stack[:-2]
+    if signers and len(items) >= len(signers):
+        for i, key in enumerate(signers):
+            item = items[-1 - i]
+            if len(item) in (64, 65):
+                col.add(parse_schnorr(item), key, "p2tr-script", legacy=False)
         return
     candidates = [item for item in stack[:-2] if len(item) in (64, 65)]
     for item in candidates[:budget]:

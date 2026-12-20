@@ -35,7 +35,7 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 
 **Condition:** a nonce group has at least two distinct normalized `s` values, contains at least one signature without an attributed key (multisig or script path), and is not already reported by KH-NR-001 or KH-NR-002.
 
-**False positives:** in Taproot script paths, stack items of 64 or 65 bytes are treated as signatures only when the tapscript contains signature checking opcodes, and at most as many items as there are such opcodes. Data pushes that happen to have that shape can still enter the index.
+**False positives:** in Taproot script paths whose leaf does not start with its signature checks, stack items of 64 or 65 bytes are treated as signatures only when the tapscript contains signature checking opcodes, and at most as many items as there are such opcodes. Data pushes that happen to have that shape can still enter the index.
 
 ### KH-NR-004: Signature with a publicly known nonce (critical)
 
