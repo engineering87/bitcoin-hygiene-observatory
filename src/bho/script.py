@@ -246,9 +246,13 @@ def special_output(script: bytes) -> str | None:
 
     - ``anchor``: pay-to-anchor (witness v1, program 0x4e73), spendable by anyone
       by design so a fee can be attached later.
-    - ``witness_future``: witness v2 to v16, or v1 with a program that is not 32
-      bytes. Current rules let anyone spend these; only a future soft fork that
-      gives the version a meaning would protect them.
+    - ``p2mr_format``: witness v2 with a 32 byte program, the format of
+      Pay-to-Merkle-Root in the draft BIP-360. Not active: current rules let
+      anyone spend it, so the count shows early experiments or mistakes today
+      and adoption if a soft fork ever activates the version.
+    - ``witness_future``: other witness v2 to v16 programs, or v1 with a
+      program that is not 32 bytes. Current rules let anyone spend these; only
+      a future soft fork that gives the version a meaning would protect them.
     - ``witness_v0_invalid``: witness v0 with a program that is neither 20 nor 32
       bytes. No witness can satisfy it, so the value is unspendable.
     """
@@ -262,6 +266,8 @@ def special_output(script: bytes) -> str | None:
         if program == ANCHOR_PROGRAM:
             return "anchor"
         return None if len(program) == 32 else "witness_future"
+    if version == 2 and len(program) == 32:
+        return "p2mr_format"
     return "witness_future"
 
 

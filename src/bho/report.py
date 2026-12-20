@@ -11,7 +11,7 @@ from .rules import classify_nonces, evaluate
 from .stats import SIGNATURE_METRICS, compute_statistics
 from .store import SCHEMA_VERSION, Store
 
-REPORT_SCHEMA_VERSION = "7"
+REPORT_SCHEMA_VERSION = "8"
 
 
 def build_report(
@@ -37,7 +37,7 @@ def build_report(
         _suppress_monthly_findings(statistics["monthly"])
     statistics["key_usage"] = usage
     statistics["value_at_risk"] = at_risk
-    statistics["nonce_randomness"] = hygiene.nonce_randomness(store.conn)
+    statistics["nonce_grinding"] = hygiene.nonce_grinding(store.conn)
     statistics["multisig"] = hygiene.multisig_composition(store.conn)
     statistics["special_outputs"] = hygiene.special_outputs(store.conn)
     statistics["mining_rewards"] = hygiene.mining_rewards(store.conn)
@@ -227,7 +227,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += _nonce_sections(report)
     lines += _risk_section(stats["value_at_risk"])
     lines += _usage_section(stats["key_usage"])
-    lines += _nonce_randomness_section(stats["nonce_randomness"])
+    lines += _nonce_grinding_section(stats["nonce_grinding"])
     lines += _multisig_section(stats["multisig"])
     lines += _special_section(stats["special_outputs"])
     lines += _quantum_section(_rule(report, "KH-QX-001")["result"])
@@ -321,14 +321,17 @@ def _risk_section(risk: dict[str, Any]) -> list[str]:
     return [*lines, f"_{risk['note']}_", ""]
 
 
-def _nonce_randomness_section(nr: dict[str, Any]) -> list[str]:
+def _nonce_grinding_section(nr: dict[str, Any]) -> list[str]:
     lines = [
-        "## Nonce randomness",
+        "## Nonce commitment grinding",
         "",
-        "Leading zero bits of every nonce commitment, against a uniform random nonce. Small or "
-        "biased nonces leak keys to lattice attacks even without reuse, so counts well above "
-        "the expectation point at weak signers. ECDSA is tested on signatures whose r is "
-        "already below 2^255, which removes the effect of low-R grinding.",
+        "Leading zero bits of every nonce commitment (r, or the x coordinate of R), against a "
+        "uniform nonce. Counts well above the expectation mean that some signer searched for "
+        "short commitments, to shrink signatures or to reuse values from a small known set. "
+        "The test cannot see a biased secret nonce: x(kG) looks uniform whatever the bias of "
+        "k, so detecting weak nonces needs the signed message digests, which bho never "
+        "computes. ECDSA is tested on signatures whose r is already below 2^255, which "
+        "removes the effect of standard low-R grinding.",
         "",
     ]
     if not nr["by_scheme"]:
@@ -338,6 +341,10 @@ def _nonce_randomness_section(nr: dict[str, Any]) -> list[str]:
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for scheme, data in nr["by_scheme"].items():
+        lines.append(
+            f"| {scheme} | 32 bits or more, left out | "
+            f"{data.get('short_nonce_signatures', 0):,} | | | |"
+        )
         for t in data["tests"]:
             ratio = "n/a" if t["ratio"] is None else f"{t['ratio']:,.2f}"
             z = "n/a" if t["z_score"] is None else f"{t['z_score']:,.1f}"
@@ -425,6 +432,24 @@ def _holding_section(ht: dict[str, Any]) -> list[str]:
             f"| {a['age']} | {a['outputs']:,} | {_btc(a['value_sats'])} | {e['exposed_for']} | "
             f"{e['outputs']:,} | {_btc(e['value_sats'])} |"
         )
+    short = ht.get("short_exposure_yearly", [])
+    if short:
+        lines += [
+            "",
+            "Value spent each year, split by when its key became public: before the spend "
+            "(long exposure) or only in the spend itself (short exposure, the window between "
+            "broadcast and confirmation).",
+            "",
+            "| Year | Spent value | Long exposure | Short exposure | Short share |",
+            "| --- | ---: | ---: | ---: | ---: |",
+        ]
+        for row in short:
+            lines.append(
+                f"| {row['period']} | {_btc(row['spent_value_sats'])} | "
+                f"{_btc(row['long_exposure_value_sats'])} | "
+                f"{_btc(row['short_exposure_value_sats'])} | "
+                f"{format_percent(row['short_exposure_share'])} |"
+            )
     return [*lines, "", f"_{ht['note']}_", ""]
 
 
@@ -806,7 +831,8 @@ def _readiness_section(q: dict[str, Any]) -> list[str]:
         "### Migration capacity model",
         "",
         "Days of block space needed to move outputs into post-quantum outputs, one output per "
-        "transaction, at three shares of block space.",
+        "transaction, at three shares of block space. Outputs locked to a point that is not "
+        "on the curve are left out: no one can move them.",
         "",
         "| Set | Outputs | Count | Value | Full blocks | 100% of blocks | 25% | 10% |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",

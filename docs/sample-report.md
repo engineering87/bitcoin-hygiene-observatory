@@ -1,5 +1,3 @@
-> This sample comes from the synthetic regtest chain in `tests/test_census.py`. It contains deliberately planted defects and says nothing about mainnet. The test keys are small scalars by construction, so KH-KEY-003 flags every key.
-
 # Bitcoin Hygiene Observatory report
 
 - Tool: bitcoin-hygiene-observatory 0.1.0
@@ -164,22 +162,22 @@ _Keys are matched to unspent P2PK and Taproot outputs directly, and to P2PKH, P2
 | 101 to 1,000 | 0 | 0.00% | 0 | 0.00% |
 | more than 1,000 | 0 | 0.00% | 0 | 0.00% |
 
-## Nonce randomness
+## Nonce commitment grinding
 
-Leading zero bits of every nonce commitment, against a uniform random nonce. Small or biased nonces leak keys to lattice attacks even without reuse, so counts well above the expectation point at weak signers. ECDSA is tested on signatures whose r is already below 2^255, which removes the effect of low-R grinding.
+Leading zero bits of every nonce commitment (r, or the x coordinate of R), against a uniform nonce. Counts well above the expectation mean that some signer searched for short commitments, to shrink signatures or to reuse values from a small known set. The test cannot see a biased secret nonce: x(kG) looks uniform whatever the bias of k, so detecting weak nonces needs the signed message digests, which bho never computes. ECDSA is tested on signatures whose r is already below 2^255, which removes the effect of standard low-R grinding.
 
 | Scheme | At least | Observed | Expected | Ratio | z score |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| ecdsa | 32 bits or more, left out | 0 | | | |
 | ecdsa | 8 bits | 0 | 0.03 | 0.00 | -0.2 |
 | ecdsa | 16 bits | 0 | 0.00 | 0.00 | -0.0 |
 | ecdsa | 24 bits | 0 | 0.00 | 0.00 | -0.0 |
-| ecdsa | 32 bits | 0 | 0.00 | 0.00 | -0.0 |
+| schnorr | 32 bits or more, left out | 0 | | | |
 | schnorr | 8 bits | 0 | 0.00 | 0.00 | -0.1 |
 | schnorr | 16 bits | 0 | 0.00 | 0.00 | -0.0 |
 | schnorr | 24 bits | 0 | 0.00 | 0.00 | -0.0 |
-| schnorr | 32 bits | 0 | 0.00 | 0.00 | -0.0 |
 
-_Zero bits are counted up to 32; the last bucket means 32 or more. Known nonces (KH-NR-004, such as k = 1/2) fall in it. A z score above about 4 is very unlikely by chance._
+_Zero bits are counted up to 32; the last bucket means 32 or more. Those nonces are known or deliberately short (k = 1/2 and puzzle transactions, KH-NR-004 and KH-NR-005) and are left out of the tests and the yearly series. A z score above about 4 is very unlikely by chance; a nonce reused many times counts each time, so read a high score together with KH-NR-001. The test sees grinding for short commitments, not biased secret nonces: those need the signed message digests, which bho never computes._
 
 ## Multisig composition
 
@@ -334,7 +332,7 @@ Unspent P2PK coinbase outputs created before 2011: 0 outputs, 0.00000000 BTC, al
 
 ### Migration capacity model
 
-Days of block space needed to move outputs into post-quantum outputs, one output per transaction, at three shares of block space.
+Days of block space needed to move outputs into post-quantum outputs, one output per transaction, at three shares of block space. Outputs locked to a point that is not on the curve are left out: no one can move them.
 
 | Set | Outputs | Count | Value | Full blocks | 100% of blocks | 25% | 10% |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -342,10 +340,10 @@ Days of block space needed to move outputs into post-quantum outputs, one output
 | exposed | 0.01 BTC and above | 4 | 35.40000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
 | exposed | 1 BTC and above | 2 | 34.00000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
 | exposed | 10 BTC and above | 1 | 25.00000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
-| all tracked | all outputs | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
-| all tracked | 0.01 BTC and above | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
-| all tracked | 1 BTC and above | 4 | 74.80000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
-| all tracked | 10 BTC and above | 2 | 63.90000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
+| tracked, valid keys | all outputs | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| tracked, valid keys | 0.01 BTC and above | 6 | 76.20000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| tracked, valid keys | 1 BTC and above | 4 | 74.80000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.1 minutes |
+| tracked, valid keys | 10 BTC and above | 2 | 63.90000000 BTC | 0.00 | 0.0 minutes | 0.0 minutes | 0.0 minutes |
 
 Cost of spending a post-quantum output afterwards (one input, two outputs):
 
@@ -383,7 +381,15 @@ Age of tracked outputs when spent, and, for outputs that were exposed when spent
 | 5 to 10 years | 0 | 0.00000000 BTC | 5 to 10 years | 0 | 0.00000000 BTC |
 | 10 years or more | 0 | 0.00000000 BTC | 10 years or more | 0 | 0.00000000 BTC |
 
-_Ages are counted in blocks, at 144 blocks a day, so bucket edges are approximate._
+Value spent each year, split by when its key became public: before the spend (long exposure) or only in the spend itself (short exposure, the window between broadcast and confirmation).
+
+| Year | Spent value | Long exposure | Short exposure | Short share |
+| --- | ---: | ---: | ---: | ---: |
+| 2016 | 50.00000000 BTC | 0.00000000 BTC | 50.00000000 BTC | 100.00% |
+| 2020 | 12.00000000 BTC | 10.00000000 BTC | 2.00000000 BTC | 16.67% |
+| 2024 | 40.00000000 BTC | 1.00000000 BTC | 39.00000000 BTC | 97.50% |
+
+_Ages are counted in blocks, at 144 blocks a day, so bucket edges are approximate. Short exposure is value whose key stayed hidden behind a hash until the spend: an attacker who can break a key within the time a transaction waits for its first confirmation could still take it. Long exposure is value whose key was public before the spend._
 
 ### Dust and uneconomical outputs
 

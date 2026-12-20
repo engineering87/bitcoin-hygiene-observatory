@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import __version__, keyforms
 from .diff import compare, render_diff
 from .extract import MissingPrevoutError
 from .report import build_report, export_bundle, render_csv, render_markdown, resolve_locators
@@ -164,6 +164,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             file=sys.stderr,
             flush=True,
         )
+        if not keyforms.fast():
+            print(
+                "warning: OpenSSL has no RIPEMD-160 here; using the pure Python fallback, "
+                "which slows the scan (enable the OpenSSL legacy provider to avoid it)",
+                file=sys.stderr,
+                flush=True,
+            )
         try:
             written = run_scan(
                 node,

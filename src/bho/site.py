@@ -275,8 +275,8 @@ def _keys(stats: dict[str, Any]) -> list[str]:
 
 
 def _script_hygiene(stats: dict[str, Any]) -> list[str]:
-    """Nonce randomness, multisig, and special outputs; schema 7 reports only."""
-    if "nonce_randomness" not in stats:
+    """Nonce grinding, multisig, and special outputs; schema 7 and later."""
+    if "nonce_grinding" not in stats:
         return []
     nonce_rows = [
         [
@@ -286,7 +286,7 @@ def _script_hygiene(stats: dict[str, Any]) -> list[str]:
             f"{t['expected']:,.2f}",
             "n/a" if t["z_score"] is None else f"{t['z_score']:,.1f}",
         ]
-        for scheme, data in stats["nonce_randomness"]["by_scheme"].items()
+        for scheme, data in stats["nonce_grinding"]["by_scheme"].items()
         for t in data["tests"]
     ]
     multisig_rows = [
@@ -307,11 +307,12 @@ def _script_hygiene(stats: dict[str, Any]) -> list[str]:
         "<h2>Signatures and scripts</h2>",
         '<div class="grid">',
         _panel(
-            "Nonce randomness",
+            "Nonce commitment grinding",
             _table(
                 ["Scheme", "At least", "Observed", "Expected", "z score"], nonce_rows, {2, 3, 4}
             ),
-            "Leading zero bits of nonce commitments against a uniform random nonce.",
+            "Leading zero bits of r and R against a uniform nonce: a search for short "
+            "commitments, not a test of the secret nonce.",
         ),
         _panel(
             "Multisig composition",

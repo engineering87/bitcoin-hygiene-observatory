@@ -74,9 +74,10 @@ CATALOG: tuple[Rule, ...] = (
         "medium",
         "nonce",
         "The nonce commitment is below 2^224 (32 or more leading zero bits). A random nonce "
-        "does this with probability 2^-32, so such signatures point to deliberately small or "
-        "biased nonces, which lattice attacks can exploit. Counted only; publicly known "
-        "values such as k = 1/2 are also reported by KH-NR-004.",
+        "does this with probability 2^-32, so the signer searched for it or took the nonce "
+        "from a small known set; publicly known values such as k = 1/2 are also reported by "
+        "KH-NR-004 and reveal the key. A short commitment says nothing about a biased secret "
+        "nonce, which looks uniform here. Counted only.",
         ("Breitner and Heninger, FC 2019",),
     ),
     Rule(

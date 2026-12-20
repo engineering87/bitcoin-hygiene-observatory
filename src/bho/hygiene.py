@@ -1,7 +1,10 @@
-"""Aggregate statistics added in schema 7.
+"""Aggregate statistics added in schemas 7 and 8.
 
-- nonce randomness: leading zero bits of nonce commitments against what a
-  uniform random nonce gives;
+- nonce commitment grinding: leading zero bits of r (ECDSA) and R (Schnorr)
+  against what a uniform nonce gives. This measures deliberate searching for
+  short commitments, not the quality of the secret nonce k: x(kG) looks
+  uniform whatever the bias of k, so biased nonces stay invisible without the
+  signed message digests, which this tool never computes;
 - multisig composition: m-of-n policies and their key hygiene;
 - outputs that current rules leave to anyone (anchors, future witness
   versions) or to no one (invalid witness v0 programs);
@@ -22,7 +25,7 @@ from typing import Any
 from .quantum import INPUT_VBYTES
 from .store import INHERENT_CLASSES, NONCE_BITS_CAP, SPEND_AGE_BUCKETS
 
-NONCE_THRESHOLDS = (8, 16, 24, 32)
+NONCE_THRESHOLDS = (8, 16, 24)
 YEARLY_NONCE_THRESHOLD = 16
 DUST_RELAY_SAT_PER_VB = 3  # Bitcoin Core default -dustrelayfee (3,000 sat/kvB)
 UNECONOMICAL_FEE_RATES = (10, 50)  # sat/vB
@@ -42,7 +45,13 @@ DUST_SATS = {
 }
 SPECIAL_KINDS = {
     "anchor": "Pay-to-anchor (P2A): spendable by anyone by design, to add fees later",
-    "witness_future": "Witness v2 to v16 or unusual v1: spendable by anyone under current rules",
+    "p2mr_format": (
+        "Witness v2, 32 byte program: the format of P2MR in the draft BIP-360, not active, "
+        "so spendable by anyone under current rules"
+    ),
+    "witness_future": (
+        "Other witness v2 to v16 or unusual v1: spendable by anyone under current rules"
+    ),
     "witness_v0_invalid": "Witness v0 with a 21 to 31 or 33 to 40 byte program: unspendable",
 }
 
@@ -55,10 +64,10 @@ def _year(column: str = "b.time") -> str:
     return f"strftime('%Y', {column}, 'unixepoch')"
 
 
-# Nonce randomness -----------------------------------------------------------
+# Nonce commitment grinding --------------------------------------------------
 
 
-def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
+def nonce_grinding(conn: sqlite3.Connection) -> dict[str, Any]:
     """Compare leading zero bits of nonce commitments with a uniform nonce.
 
     For Schnorr, a uniform R has at least k leading zero bits with
@@ -66,8 +75,12 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
     2018) force the first bit to zero, so the comparison is made on the
     signatures that already have it: given one zero bit, a uniform r has at
     least k with probability 2^-(k-1). Both hold whatever share grinds.
-    Counts far above the expectation mean small or biased nonces somewhere,
-    which lattice attacks can exploit without any reuse.
+
+    What an excess means: some signer searched many nonces for a short
+    commitment (smaller DER signatures, vanity, or nonces chosen from a small
+    known set). It does not reveal a biased secret nonce: r = x(kG) is
+    uniform whatever the distribution of k, so the 6 bit nonce bias behind
+    the 2026 Taproot key recoveries, for example, leaves no trace here.
     """
     by_scheme: dict[str, Any] = {}
     for scheme in ("ecdsa", "schnorr"):
@@ -81,11 +94,17 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
         total = sum(int(v) for v in histogram.values())
         if not total:
             continue
+        # Nonces with NONCE_BITS_CAP or more zero bits are deliberate or known
+        # (k = 1/2 and other puzzle nonces, KH-NR-004 and KH-NR-005), often
+        # reused thousands of times. They are reported by the rules and left
+        # out of the randomness test, which would otherwise measure them.
+        short = int(histogram.get(NONCE_BITS_CAP, 0))
+        tested = {z: v for z, v in histogram.items() if z < NONCE_BITS_CAP}
 
-        def at_least(k: int, hist: dict[int, int] = histogram) -> int:
+        def at_least(k: int, hist: dict[int, int] = tested) -> int:
             return sum(int(v) for z, v in hist.items() if z >= k)
 
-        base = at_least(1) if scheme == "ecdsa" else total
+        base = at_least(1) if scheme == "ecdsa" else total - short
         tests = []
         for k in NONCE_THRESHOLDS:
             expected = base * 2.0 ** (-(k - 1) if scheme == "ecdsa" else -k)
@@ -103,6 +122,7 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
             )
         by_scheme[scheme] = {
             "signatures": total,
+            "short_nonce_signatures": short,
             "baseline_signatures": base,
             "baseline": "signatures with r below 2^255" if scheme == "ecdsa" else "all",
             "histogram": [
@@ -116,6 +136,7 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
         "SUM(CASE WHEN n.zero_bits >= 1 THEN n.signatures ELSE 0 END), "
         f"SUM(CASE WHEN n.zero_bits >= {YEARLY_NONCE_THRESHOLD} THEN n.signatures ELSE 0 END) "
         "FROM nonce_bits n JOIN scanned_blocks b ON b.height = n.height "
+        f"WHERE n.zero_bits < {NONCE_BITS_CAP} "
         "GROUP BY 1, 2 ORDER BY 1, 2"
     ):
         k = YEARLY_NONCE_THRESHOLD
@@ -136,8 +157,12 @@ def nonce_randomness(conn: sqlite3.Connection) -> dict[str, Any]:
         "cap": NONCE_BITS_CAP,
         "note": (
             f"Zero bits are counted up to {NONCE_BITS_CAP}; the last bucket means "
-            f"{NONCE_BITS_CAP} or more. Known nonces (KH-NR-004, such as k = 1/2) fall in it. "
-            "A z score above about 4 is very unlikely by chance."
+            f"{NONCE_BITS_CAP} or more. Those nonces are known or deliberately short (k = 1/2 "
+            "and puzzle transactions, KH-NR-004 and KH-NR-005) and are left out of the tests "
+            "and the yearly series. A z score above about 4 is very unlikely by chance; a "
+            "nonce reused many times counts each time, so read a high score together with "
+            "KH-NR-001. The test sees grinding for short commitments, not biased secret "
+            "nonces: those need the signed message digests, which bho never computes."
         ),
     }
 
@@ -320,6 +345,26 @@ def holding_time(conn: sqlite3.Connection) -> dict[str, Any]:
         else:
             exposed[label][0] += int(n)
             exposed[label][1 if cls in inherent else 2] += int(value)
+    short = []
+    for year, spent_n, spent_v, long_n, long_v in conn.execute(
+        f"SELECT {_year()}, "
+        "SUM(CASE WHEN a.measure = 'age' THEN a.outputs ELSE 0 END), "
+        "SUM(CASE WHEN a.measure = 'age' THEN a.value_sats ELSE 0 END), "
+        "SUM(CASE WHEN a.measure = 'exposed' THEN a.outputs ELSE 0 END), "
+        "SUM(CASE WHEN a.measure = 'exposed' THEN a.value_sats ELSE 0 END) "
+        "FROM spend_age a JOIN scanned_blocks b ON b.height = a.height GROUP BY 1 ORDER BY 1"
+    ):
+        short.append(
+            {
+                "period": year,
+                "spent_outputs": int(spent_n),
+                "spent_value_sats": int(spent_v),
+                "long_exposure_value_sats": int(long_v),
+                "short_exposure_outputs": int(spent_n) - int(long_n),
+                "short_exposure_value_sats": int(spent_v) - int(long_v),
+                "short_exposure_share": _ratio(int(spent_v) - int(long_v), int(spent_v)),
+            }
+        )
     return {
         "age_at_spend": [{"age": lb, "outputs": n, "value_sats": v} for lb, (n, v) in age.items()],
         "age_at_spend_by_class": {
@@ -336,7 +381,14 @@ def holding_time(conn: sqlite3.Connection) -> dict[str, Any]:
             }
             for lb, (n, d, r) in exposed.items()
         ],
-        "note": "Ages are counted in blocks, at 144 blocks a day, so bucket edges are approximate.",
+        "short_exposure_yearly": short,
+        "note": (
+            "Ages are counted in blocks, at 144 blocks a day, so bucket edges are approximate. "
+            "Short exposure is value whose key stayed hidden behind a hash until the spend: "
+            "an attacker who can break a key within the time a transaction waits for its "
+            "first confirmation could still take it. Long exposure is value whose key was "
+            "public before the spend."
+        ),
     }
 
 

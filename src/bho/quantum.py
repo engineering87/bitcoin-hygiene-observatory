@@ -346,7 +346,7 @@ def _whole_set_dormancy(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 def _migration(conn: sqlite3.Connection) -> dict[str, Any]:
     """Block space needed to move outputs into post-quantum outputs, with assumptions."""
     scenarios = []
-    for set_name, where in (("exposed", "exposed = 1"), ("all tracked", "(flags & 1) = 0")):
+    for set_name, where in (("exposed", "exposed = 1"), ("tracked, valid keys", "(flags & 1) = 0")):
         for label, threshold in MIGRATION_THRESHOLDS:
             rows = conn.execute(
                 "SELECT cls, COUNT(*), COALESCE(SUM(value_sats), 0) FROM outputs "

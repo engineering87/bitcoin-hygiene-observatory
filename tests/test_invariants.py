@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import test_census
 import test_hygiene
+import test_keyforms
 import test_quantum
 import test_security
 
@@ -22,7 +23,9 @@ _spec.loader.exec_module(invariants)
 
 CHAINS = {
     "census": test_census.node_for_chain,
+    "burned": test_hygiene.burned_chain,
     "hygiene": test_hygiene.chain,
+    "keyforms": test_keyforms.chain,
     "quantum": test_quantum.chain,
     "security": test_security.chain,
 }

@@ -20,7 +20,17 @@ from chainkit import (
 )
 
 from bho.extract import btc_to_sats, extract_transaction
+from bho.keyforms import hash160
 from bho.script import OutputClass
+
+
+def forms(key: bytes) -> tuple[set[bytes], set[bytes]]:
+    """Key hashes and script hashes that a visible key exposes."""
+    from bho.keyforms import exposed_hashes
+
+    pairs = list(exposed_hashes(key))
+    return {h for k, h, _ in pairs if k == "key"}, {h for k, h, _ in pairs if k == "script"}
+
 
 PREV = txid("prev")
 
@@ -34,7 +44,9 @@ def test_p2pkh_spend_records_key_and_reveal():
     assert len(facts.signatures) == 1
     rec = facts.signatures[0]
     assert rec.pubkey == pk and rec.input_type == "p2pkh" and rec.legacy
-    assert facts.revealed_key_hashes == [h]
+    # The spent hash first, then every form of the now public key.
+    assert facts.revealed_key_hashes == [h, hash160(pk)]
+    assert facts.revealed_script_hashes == [hash160(b"\x00\x14" + hash160(pk))]
     assert facts.spends == [(bytes.fromhex(PREV), 0)]
 
 
@@ -55,7 +67,8 @@ def test_p2wpkh_and_nested_p2wpkh():
     facts = extract_transaction(tx("c", [native, nested], []), 1)
     assert [s.input_type for s in facts.signatures] == ["p2wpkh", "p2sh-p2wpkh"]
     assert all(s.pubkey == pk and not s.legacy for s in facts.signatures)
-    assert facts.revealed_key_hashes == [h, h]
+    assert [x for x in facts.revealed_key_hashes if x == h] == [h, h]
+    assert set(facts.revealed_key_hashes) - {h} == forms(pk)[0]
 
 
 def test_bare_and_p2sh_multisig_are_unattributed():
@@ -172,8 +185,16 @@ def test_script_hash_reveals():
         vin(PREV, 3, p2wsh_script(wsh), witness=[b"", ecdsa_sign(1, 2, 5), redeem_ms]),
     ]
     facts = extract_transaction(tx("r", inputs, []), 1)
-    assert facts.revealed_script_hashes == [sh_ms, sh_wpkh, wsh]
-    assert facts.revealed_key_hashes == [h160_stub(pk)]
+    derived_keys: set[bytes] = set()
+    derived_scripts: set[bytes] = set()
+    for key in (*keys, pk):
+        k, s = forms(key)
+        derived_keys |= k
+        derived_scripts |= s
+    assert set(facts.revealed_script_hashes) == {sh_ms, sh_wpkh, wsh} | derived_scripts
+    assert set(facts.revealed_key_hashes) == {h160_stub(pk)} | derived_keys
+    # The hash lock reveals no key, so its script hash stays protected.
+    assert sh_lock not in facts.revealed_script_hashes
 
 
 def test_genesis_outputs_are_not_tracked():

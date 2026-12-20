@@ -36,12 +36,16 @@ Published quantum exposure estimates use the same principle (a coin is exposed w
 | --- | --- | --- | --- |
 | Glassnode, "Measuring Bitcoin's Quantum-Exposed Supply" | 2026 | 6.04M BTC exposed (30.2% of issued supply): 1.92M structural, 4.12M operational | `exposed_unspent_total`; `inherent` and `revealed_by_spend` |
 | Glassnode co-founder figures reported by ForkLog | 2026 | 6.26M BTC; 1.71M in P2PK, 222k in Taproot, 4.33M from address reuse | `exposed_unspent_by_class` for `p2pk` and `p2tr`; `revealed_by_spend` |
+| Glassnode data of 10 November 2026, in Binance Research | Dec 2026 | 7.12M BTC exposed (35.4% of issued supply) | `exposed_share_of_issued_supply` |
+| Coinbase advisory board on quantum computing | Jun 2026 | about 6.9M to 7M BTC exposed; about 1.7M in P2PK | `exposed_unspent_total`; `exposed_unspent_by_class` for `p2pk` |
+| CoinShares | Feb 2026 | about 1.6M BTC in P2PK; about 10,200 BTC in outputs large enough to disrupt the market | P2PK class totals; exposure by value range |
 | Chaincode Labs report, as reported by FourWeekMBA | May 2025 | about 6.26M BTC exposed | `exposed_unspent_total` |
 | Deloitte scan, as cited in arXiv 2606.14484 | 2020 | about 25% of supply | `exposed_share_of_issued_supply` |
 
 Expected differences:
 
-- The Observatory is a lower bound for reuse-driven exposure, because keys revealed only inside scripts are not linked to key hash outputs of the same key.
+- Since schema 8 a key visible in any form exposes P2PKH, P2WPKH, and P2SH-P2WPKH outputs to that key. The Observatory is still a lower bound: outputs to single-key P2SH or P2WSH scripts of a key revealed elsewhere, and the uncompressed form of keys only seen compressed, are not linked.
+- Figures that attribute exposure to exchanges or custodians use off-chain labels; the Observatory does not.
 - It excludes outputs locked to invalid keys, which some estimates count.
 - Figures move with time as coins are spent, reused, or migrated; compare runs at similar heights.
 
@@ -54,6 +58,9 @@ For nonce reuse, Brengel and Rossow (RAID 2018) report that nonce reuse has recu
 - FourWeekMBA, 6.26M Bitcoin sit in quantum-exposed addresses: https://fourweekmba.com/ai-6-26m-bitcoin-sit-in-quantum-exposed-addresses-worth-331b/
 - Quantum Horizon: an evaluation of quantum computing as a threat to Bitcoin and Ethereum, arXiv 2606.14484: https://arxiv.org/pdf/2606.14484
 - Brengel and Rossow, Identifying Key Leakage of Bitcoin Users, RAID 2018: https://publications.cispa.saarland/2633
+- Binance Research, as reported by Crypto Briefing: https://cryptobriefing.com/binance-research-bitcoin-exposed-public-keys/
+- Coinbase advisory board report, The Block: https://www.theblock.co/post/404685/coinbase-quantum-report-flags-exchange-cold-wallets-among-millions-of-bitcoin-exposed-by-address-reuse
+- CoinShares report, The Block: https://www.theblock.co/post/388969/coinshares-says-only-10200-btc-face-real-quantum-risk
 - University of Liège, large-scale analysis of ECDSA nonce reuse across blockchains: https://orbi.uliege.be/bitstream/2268/339407/1/paper.pdf
 
 When a published run differs from these ranges by more than the expected differences explain, the difference is documented in the run's notes in `results/README.md` before publication.

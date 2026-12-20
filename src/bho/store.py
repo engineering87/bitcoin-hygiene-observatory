@@ -33,7 +33,7 @@ from . import curve
 from .extract import TxFacts
 from .sig import STANDARD_ECDSA_SIGHASH
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 
 INPUT_TYPES: tuple[str, ...] = (
     "p2pk",

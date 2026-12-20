@@ -106,9 +106,12 @@ def check(report: dict[str, Any]) -> list[str]:
         and scenarios[("exposed", first)]["value_sats"] == exposed["value_sats"],
         "migration model and exposure rule disagree on exposed outputs",
     )
+    # Burned outputs (invalid keys) are tracked but can never move, so the model leaves them out.
+    movable = tracked["value_sats"] - qx["burned_invalid_key_total"]["value_sats"]
     expect(
-        scenarios[("all tracked", first)]["value_sats"] == tracked["value_sats"],
-        "migration model and exposure rule disagree on tracked value",
+        scenarios[("tracked, valid keys", first)]["value_sats"] == movable,
+        f"migration model covers {scenarios[('tracked, valid keys', first)]['value_sats']}, "
+        f"tracked minus burned is {movable}",
     )
 
     # Keys.
@@ -138,8 +141,15 @@ def check(report: dict[str, Any]) -> list[str]:
     )
 
     # Schema 7 statistics (absent from older reports).
-    if "nonce_randomness" in stats:
-        nonce_total = sum(d["signatures"] for d in stats["nonce_randomness"]["by_scheme"].values())
+    for row in stats.get("holding_time", {}).get("short_exposure_yearly", []):
+        expect(
+            row["short_exposure_value_sats"] + row["long_exposure_value_sats"]
+            == row["spent_value_sats"]
+            and row["short_exposure_value_sats"] >= 0,
+            f"short and long exposure do not add up to spent value in {row['period']}",
+        )
+    if "nonce_grinding" in stats:
+        nonce_total = sum(d["signatures"] for d in stats["nonce_grinding"]["by_scheme"].values())
         expect(nonce_total == sigs, f"nonce histogram counts {nonce_total} signatures, not {sigs}")
         spent_exposed = sum(f["spent_exposed_value_sats"] for f in quantum["flows"]["monthly"])
         waited = sum(e["value_sats"] for e in stats["holding_time"]["exposed_before_spend"])

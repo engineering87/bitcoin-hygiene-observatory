@@ -158,7 +158,9 @@ def report(tmp_path):
 
 def test_script_helpers():
     assert sc.special_output(ANCHOR) == "anchor"
-    assert sc.special_output(WITNESS_V2) == "witness_future"
+    assert sc.special_output(WITNESS_V2) == "p2mr_format"
+    assert sc.special_output(bytes([0x53, 0x20]) + b"\x01" * 32) == "witness_future"
+    assert sc.special_output(bytes([0x52, 0x14]) + b"\x01" * 20) == "witness_future"
     assert sc.special_output(WITNESS_V0_BAD) == "witness_v0_invalid"
     assert sc.special_output(bytes([0x51, 0x20]) + b"\x01" * 32) is None  # Taproot
     assert sc.special_output(bytes([0x51, 0x05]) + b"\x01" * 5) == "witness_future"
@@ -202,7 +204,7 @@ def test_special_outputs(tmp_path):
     assert kinds["anchor"]["created_outputs"] == 1
     assert kinds["anchor"]["created_value_sats"] == 240
     assert kinds["anchor"]["spent_outputs"] == 1 and kinds["anchor"]["unspent_outputs"] == 0
-    assert kinds["witness_future"]["unspent_value_sats"] == BTC // 2
+    assert kinds["p2mr_format"]["unspent_value_sats"] == BTC // 2
     assert kinds["witness_v0_invalid"]["unspent_value_sats"] == BTC // 10
 
 
@@ -225,6 +227,11 @@ def test_holding_time_and_dust(tmp_path):
     assert first == {"age": "under 1 hour", "outputs": 4, "value_sats": 14 * BTC}
     exposed = ht["exposed_before_spend"][0]
     assert exposed["outputs"] == 1 and exposed["by_design_value_sats"] == 2 * BTC
+    # 14 BTC spent in 2020: 2 BTC of Taproot already public, 12 BTC revealed by the spend.
+    (year,) = ht["short_exposure_yearly"]
+    assert year["period"] == "2020" and year["spent_value_sats"] == 14 * BTC
+    assert year["long_exposure_value_sats"] == 2 * BTC
+    assert year["short_exposure_value_sats"] == 12 * BTC
     dust = r["statistics"]["dust"]
     assert dust["dust"]["total"]["outputs"] == 1 and dust["dust"]["total"]["value_sats"] == 200
     assert dust["uneconomical_at_10_sat_per_vb"]["total"]["outputs"] == 1
@@ -233,13 +240,16 @@ def test_holding_time_and_dust(tmp_path):
 
 def test_nonce_histogram_counts_every_signature(tmp_path):
     r = report(tmp_path)
-    nr = r["statistics"]["nonce_randomness"]["by_scheme"]
+    nr = r["statistics"]["nonce_grinding"]["by_scheme"]
     assert (
         nr["ecdsa"]["signatures"] + nr["schnorr"]["signatures"]
         == (r["statistics"]["signatures"]["signatures"])
     )
     for scheme in nr.values():
-        assert [t["at_least_zero_bits"] for t in scheme["tests"]] == [8, 16, 24, 32]
+        assert [t["at_least_zero_bits"] for t in scheme["tests"]] == [8, 16, 24]
+        assert scheme["short_nonce_signatures"] == sum(
+            h["signatures"] for h in scheme["histogram"] if h["zero_bits"] >= 32
+        )
 
 
 def test_age_buckets_on_a_long_chain(tmp_path):
@@ -287,7 +297,7 @@ def test_age_buckets_on_a_long_chain(tmp_path):
 def test_report_sections_render(tmp_path):
     md = render_markdown(report(tmp_path))
     for heading in (
-        "## Nonce randomness",
+        "## Nonce commitment grinding",
         "## Multisig composition",
         "## Outputs left to anyone or to no one",
         "### Mining rewards",
@@ -296,3 +306,36 @@ def test_report_sections_render(tmp_path):
     ):
         assert heading in md, heading
     assert "| p2wsh | 1 |" in md
+
+
+def burned_chain() -> FakeNode:
+    """A P2PK output to a point that is not on the curve: tracked, burned, never movable.
+
+    testnet4 has such outputs; the synthetic chains had none, so CI on testnet4 was the
+    first to see that the migration model leaves burned value out of "tracked".
+    """
+    cb = coinbase(
+        "b0",
+        [
+            vout(0, p2pk_script(not_a_point()), "7"),
+            vout(1, p2pk_script(pubkey(41)), "3"),
+            vout(2, p2pkh_script(h160_stub(pubkey(42))), "40"),
+        ],
+    )
+    return FakeNode([[cb]], times=TIMES[:1])
+
+
+def test_burned_value_is_tracked_but_not_movable(tmp_path):
+    node = burned_chain()
+    with Store(tmp_path / "b.sqlite") as store:
+        run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        r = build_report(store)
+    qx = next(rule for rule in r["rules"] if rule["id"] == "KH-QX-001")["result"]
+    assert qx["burned_invalid_key_total"]["value_sats"] == 7 * BTC
+    assert qx["tracked_unspent_total"]["value_sats"] == 50 * BTC
+    movable = {
+        s["set"]: s["value_sats"]
+        for s in r["quantum"]["migration"]["scenarios"]
+        if s["threshold"] == "all outputs"
+    }
+    assert movable == {"exposed": 3 * BTC, "tracked, valid keys": 43 * BTC}

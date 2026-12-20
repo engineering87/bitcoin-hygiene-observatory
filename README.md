@@ -53,7 +53,7 @@ The project measures the health of the ecosystem without attacking it: the code 
 - **Signature and key practices.** High-S, low-R, non-strict DER, unsafe and non-standard sighash types, uncompressed keys, key reuse, trivially weak keys, and keys that are not valid curve points.
 - **Quantum exposure census.** Unspent value behind public keys that are already visible on chain, split by mechanism, output class, value range, and creation year, as a share of tracked value and of issued supply.
 - **Statistics, not anecdotes.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
-- **Population hygiene.** Nonce randomness against a uniform nonce, multisig policies and their key hygiene, anchor and future witness outputs, mining rewards exposed when paid, how long value stays exposed before it moves, and dust that is unlikely ever to migrate.
+- **Population hygiene.** Grinding of nonce commitments against a uniform nonce, multisig policies and their key hygiene, anchor and future witness outputs, mining rewards exposed when paid, how long value stays exposed before it moves, and dust that is unlikely ever to migrate.
 - **Built for a full history.** Parallel scanning, compact storage (about 160 bytes per signature before indexes, measured on testnet4), resumable runs, retries, and reorg protection.
 - **Verifiable numbers.** `bho verify` cross-checks the census against figures the node computes itself (`getchaintxstats`, `gettxoutsetinfo`), and every published bundle records the result.
 - **Reproducible publication.** `bho export` writes redacted, checksummed result bundles; `bho site` turns them into a static dashboard; `bho diff` compares two runs.
@@ -148,9 +148,9 @@ Every report is a census of every block in the range, opens with the chain state
 | Distributions | Signatures by input type and by sighash type |
 | Compromised keys | Keys whose private key anyone can compute (nonce reuse, known nonces, trivial keys) and the unspent value still locked to them |
 | Key usage | Keys by the number of transactions they signed, reuse shares, keys used with both ECDSA and Schnorr |
-| Nonce randomness | Leading zero bits of nonce commitments against a uniform random nonce, by scheme and year |
+| Nonce commitment grinding | Leading zero bits of `r` and `R` against a uniform nonce, by scheme and year: signers searching for short commitments (biased secret nonces are not visible this way) |
 | Multisig composition | Threshold policies in bare, P2SH, P2WSH, and tapscript form, with uncompressed, duplicate, and invalid keys |
-| Special outputs | Anchors, outputs to unassigned witness versions (spendable by anyone), and invalid version 0 programs (spendable by no one) |
+| Special outputs | Anchors, outputs in the P2MR format of the draft BIP-360 and other unassigned witness versions (all spendable by anyone today), and invalid version 0 programs (spendable by no one) |
 | Quantum exposure | By mechanism, class (with shares of tracked value), value range, creation year, dormancy, and how long keys have been public |
 | Quantum readiness | Exposure and its share of issued supply at every month and year end, what adds and removes exposure, new outputs, value in flight, concentration by key (top 1 to 1,000), mining rewards exposed when paid, holding time and exposure time before spend, dust and uneconomical outputs, and a migration capacity model |
 | Series | All measures per UTC year and month with all-years totals, practice rates per year, and signatures by input type |
@@ -192,7 +192,7 @@ flowchart LR
 | `stats.py` | Coverage, rates, distributions, and series |
 | `security.py` | Value held by keys whose private key is publicly computable, and key usage |
 | `quantum.py` | Exposure history, flows, concentration, dormancy, and the migration model |
-| `hygiene.py` | Nonce randomness, multisig composition, special outputs, mining rewards, holding time, and dust |
+| `hygiene.py` | Nonce commitment grinding, multisig composition, special outputs, mining rewards, holding time, and dust |
 | `report.py` | Report assembly, rendering, and result bundles |
 | `verify.py` | Cross-checks against the node |
 | `diff.py` | Comparison of two reports |
@@ -202,7 +202,8 @@ flowchart LR
 ## Limitations
 
 - Signing keys in multisig and script path spends are not attributed, because that needs message digests; repeated nonces there are reported under KH-NR-003.
-- Keys revealed only inside scripts are not linked to key hash outputs of the same key, so the exposure figure is a lower bound.
+- Exposure follows the public point across P2PK, Taproot, P2PKH (compressed and uncompressed), P2WPKH, and P2SH-P2WPKH, but not into single-key P2SH or P2WSH scripts or the uncompressed form of keys seen only compressed, so the exposure figure is a lower bound.
+- Biased secret nonces are not detected: that needs the signed message digests, which the tool never computes.
 - Exposure covers outputs created inside the scanned range; partial scans say so in their caveats.
 - Throughput and database size for mainnet are projections from a testnet4 run (two to three weeks with four workers and roughly 400 to 600 GB before indexes for a full history; see the runbook).
 

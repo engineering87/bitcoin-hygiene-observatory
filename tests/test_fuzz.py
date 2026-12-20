@@ -30,6 +30,17 @@ def test_script_functions_never_raise(data):
     sc.count_checksig(data)
     sc.single_key_tapscript(data)
     sc.single_key_witness_script(data)
+    sc.witness_program(data)
+    assert sc.special_output(data) in (
+        None,
+        "anchor",
+        "p2mr_format",
+        "witness_future",
+        "witness_v0_invalid",
+    )
+    policy = sc.multisig_policy(data)
+    if policy is not None:
+        assert 1 <= policy.required <= len(policy.keys)
     assert isinstance(sc.classify(data).cls, sc.OutputClass)
 
 
@@ -116,12 +127,21 @@ TEMPLATES = [
     "5120" + "ab" * 32,  # P2TR
     "21" + "02" + "ab" * 32 + "ac",  # P2PK
     "5121" + "02" + "ab" * 32 + "51ae",  # 1-of-1 bare multisig
+    "51024e73",  # P2A anchor
+    "5220" + "ab" * 32,  # witness version 2
+    "0015" + "ab" * 21,  # invalid witness version 0 program
 ]
+TAPSCRIPT_MULTISIG = (
+    b"\x20" + b"\xab" * 32 + b"\xac" + b"\x20" + b"\xcd" * 32 + b"\xba" + b"\x52\x9c"
+)
 items = st.one_of(
     raw,
     st.just(SEED_SIG),
     st.binary(min_size=64, max_size=65),
     st.binary(min_size=33, max_size=33).map(lambda b: b"\x02" + b[1:]),
+    st.just(TAPSCRIPT_MULTISIG),
+    st.binary(min_size=32, max_size=32).map(lambda b: b"\xc0" + b),
+    st.just(b"\x50"),  # an annex
 )
 
 

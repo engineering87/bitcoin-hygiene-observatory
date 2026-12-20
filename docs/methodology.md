@@ -30,7 +30,7 @@ Every rule is a deterministic query over the census database; definitions, condi
 
 ## Signature and script hygiene
 
-Beyond the rules, the report describes the population. Nonce randomness compares the leading zero bits of every nonce commitment with what a uniform random nonce produces; a large excess at 16 bits or more points to a weak generator, and is a population signal, not a finding about any key. Multisig composition counts threshold policies by where they were revealed (bare, P2SH, P2WSH, tapscript) and flags uncompressed, duplicate, and invalid keys. Special outputs count anchors, outputs to unassigned witness versions (spendable by anyone today), and invalid version 0 programs (spendable by no one).
+Beyond the rules, the report describes the population. Nonce commitment grinding compares the leading zero bits of every `r` and `R` with what a uniform nonce produces; an excess shows signers searching for short commitments, and is a population signal, not a finding about any key. Multisig composition counts threshold policies by where they were revealed (bare, P2SH, P2WSH, tapscript) and flags uncompressed, duplicate, and invalid keys. Special outputs count anchors, outputs in the P2MR format of the draft BIP-360 (witness version 2, 32 byte program), other outputs to unassigned witness versions (all spendable by anyone today), and invalid version 0 programs (spendable by no one).
 
 ## Quantum exposure
 
@@ -38,7 +38,12 @@ An unspent output counts as exposed when its public key is visible on chain: by 
 
 ## Known limitations
 
-- Keys revealed only inside scripts are not linked to key hash outputs of the same key, so exposure is a lower bound.
+- Exposure follows the public point. Once a key is visible anywhere on chain, outputs to the hash of its compressed or uncompressed form (P2PKH), of its compressed form (P2WPKH), and to its P2SH-P2WPKH script count as exposed, so gifts to the P2PKH address of the genesis key are exposed. Two links are still missing, so exposure remains a lower bound: a key seen only compressed or x-only is not expanded to its uncompressed form, and outputs to single-key P2SH or P2WSH scripts (`<key> CHECKSIG`) of a key revealed elsewhere are not linked.
+- Keys in the hybrid encoding (prefix 06 or 07), valid in early consensus, are not recognized: their outputs are counted as untracked.
+- Multisig composition counts `OP_CHECKMULTISIG` policies with up to 16 keys and tapscript policies in the `CHECKSIGADD` form with up to 16 keys. Larger policies, chains of `CHECKSIGVERIFY`, and aggregated keys (MuSig2, FROST), which look like single keys on chain, are not counted. Each spend counts once, so a policy spent many times counts many times.
+- The nonce commitment statistic measures grinding for short `r` or `R`, not the quality of the secret nonce: `x(kG)` looks uniform whatever the bias of `k`. Biased secret nonces, such as the fixed low bits behind the 2026 Taproot key recoveries, can be found only with the signed message digests, which the tool never computes. A nonce reused many times counts each time; read a high score together with KH-NR-001.
+- The two duplicate coinbase transactions of 2010 (BIP30) keep the height of their first occurrence; Bitcoin Core keeps the second. Values and counts are unaffected.
+- Block timestamps are not monotonic. A block timestamped before its predecessor across a month boundary can shift a month-end snapshot by a block or two.
 - Signing keys in multisig and script path spends are not attributed; repeated nonces there are reported separately (KH-NR-003).
 - The table of publicly known nonces and keys covers `k` from 1 to 1024 and `k = 1/2`.
 - Scans that do not start at genesis miss earlier signatures and outputs; reports state this as a caveat.

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from . import curve
+from . import curve, keyforms
 from . import script as sc
 from .script import OutputClass
 from .sig import SIGHASH_SINGLE, Signature, parse_ecdsa, parse_schnorr
@@ -149,10 +149,32 @@ def record_multisig(tx: TxFacts, context: str, policy: sc.Multisig) -> None:
 
 def _reveals_keys(script: bytes) -> bool:
     """Return ``True`` if a redeem or witness script contains a public key."""
+    return bool(_script_keys(script))
+
+
+def _script_keys(script: bytes, xonly: bool = False) -> list[bytes]:
+    """Public keys pushed by a revealed script (32 byte x-only keys in tapscript)."""
     ops = sc.decode(script)
     if ops is None:
-        return False
-    return any(op.data is not None and sc.is_pubkey(op.data) for op in ops)
+        return []
+    if xonly:
+        return [op.data for op in ops if op.data is not None and len(op.data) == 32]
+    return [op.data for op in ops if op.data is not None and sc.is_pubkey(op.data)]
+
+
+def known_key(tx: TxFacts, key: bytes, checked: bool = False) -> None:
+    """Record a public key that is now visible on chain, in every form outputs use.
+
+    ``checked`` means consensus already validated the key (it verified a
+    signature); keys read from outputs or scripts are checked here, since
+    a script may carry pushes that are not points.
+    """
+    if not checked and not keyforms.is_public_point(key):
+        return
+    for kind, h, sec in keyforms.exposed_hashes(key):
+        target = tx.revealed_key_hashes if kind == "key" else tx.revealed_script_hashes
+        target.append(h)
+        tx.hash_keys.setdefault(h, sec)
 
 
 class _Collector:
@@ -231,6 +253,12 @@ def _taproot_input(col: _Collector, output_key: bytes, witness: list[bytes]) -> 
     if len(stack) < 2:
         return
     tapscript = stack[-2]
+    control = stack[-1]
+    # A script path spend publishes the internal key and the leaf's keys.
+    if len(control) >= 33 and (len(control) - 33) % 32 == 0:
+        known_key(col.tx, control[1:33])
+    for key in _script_keys(tapscript, xonly=True):
+        known_key(col.tx, key)
     policy = sc.multisig_policy(tapscript)
     if policy is not None and len(policy.keys[0]) == 32:
         record_multisig(col.tx, "tapscript", policy)
@@ -276,6 +304,7 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
             if prev.key is not None:
                 tx.revealed_key_hashes.append(prev.key)
                 tx.hash_keys[prev.key] = sig_items[1]
+                known_key(tx, sig_items[1], checked=True)
         return cls
 
     if prev.cls is OutputClass.P2WPKH:
@@ -284,6 +313,7 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
             if prev.key is not None:
                 tx.revealed_key_hashes.append(prev.key)
                 tx.hash_keys[prev.key] = witness[1]
+                known_key(tx, witness[1], checked=True)
         return cls
 
     if prev.cls is OutputClass.P2MS:
@@ -294,6 +324,8 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
     if prev.cls is OutputClass.P2WSH:
         if _witness_script_input(col, witness, "p2wsh") and prev.key is not None:
             tx.revealed_script_hashes.append(prev.key)
+            for key in _script_keys(witness[-1]):
+                known_key(tx, key)
         return cls
 
     if prev.cls is OutputClass.P2TR:
@@ -315,6 +347,7 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
                 if prev.key is not None:
                     tx.revealed_script_hashes.append(prev.key)
                     tx.hash_keys[prev.key] = witness[1]
+                known_key(tx, witness[1], checked=True)
             return cls
         if inner.cls is OutputClass.P2WSH:
             if _witness_script_input(col, witness, "p2sh-p2wsh"):
@@ -322,10 +355,15 @@ def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:
                     tx.revealed_script_hashes.append(prev.key)
                 if inner.key is not None:
                     tx.revealed_script_hashes.append(inner.key)
+                for key in _script_keys(witness[-1]):
+                    known_key(tx, key)
             return cls
         if inner.cls is OutputClass.P2MS:
             record_multisig(tx, "p2sh", sc.Multisig(inner.required, inner.pubkeys))
-        if _reveals_keys(redeem) and prev.key is not None:
+        redeem_keys = _script_keys(redeem)
+        for key in redeem_keys:
+            known_key(tx, key)
+        if redeem_keys and prev.key is not None:
             tx.revealed_script_hashes.append(prev.key)
         if not sc.has_checksig(redeem):
             return cls
@@ -383,6 +421,12 @@ def extract_transaction(tx_obj: dict[str, Any], height: int, tx_index: int = 0) 
         if c.cls is OutputClass.P2MS:
             record_multisig(facts, "bare", sc.Multisig(c.required, c.pubkeys))
         invalid, trivial = _key_quality(c)
+        # Keys written in outputs are public from creation; their hashes too.
+        if c.cls in (OutputClass.P2PK, OutputClass.P2TR) and c.key is not None and not invalid:
+            known_key(facts, c.key, checked=True)
+        elif c.cls is OutputClass.P2MS:
+            for key in c.pubkeys:
+                known_key(facts, key)
         facts.outputs.append(
             OutputRecord(
                 txid=txid,
@@ -417,6 +461,9 @@ def extract_block(block: dict[str, Any]) -> TxFacts:
     for tx_index, tx_obj in enumerate(block.get("tx", [])):
         facts = extract_transaction(tx_obj, height, tx_index)
         if genesis:
+            # The genesis output is unspendable, but its key is public: the
+            # hashes derived from it stay, so gifts to its P2PKH address count
+            # as exposed.
             facts.outputs.clear()
             facts.special_created.clear()
             facts.multisig.clear()

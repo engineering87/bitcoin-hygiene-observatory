@@ -49,7 +49,7 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 
 **Condition:** the 32-byte nonce commitment (ECDSA `r` or BIP340 `R`) starts with four zero bytes, so it is below 2^224.
 
-**Impact:** a random nonce does this with probability 2^-32, about one signature in four billion. More than a handful of such signatures means deliberately small nonces or a biased generator. Biased nonces leak the key to lattice attacks even without reuse. The Observatory counts these signatures and never attempts such an attack.
+**Impact:** a random nonce does this with probability 2^-32, about one signature in four billion. Such a signature was searched for (grinding many nonces to shorten the signature) or uses a nonce from a small known set; a known nonce reveals the key (KH-NR-004). The commitment `x(kG)` looks uniform whatever the distribution of `k`, so this rule does not detect biased secret nonces: that needs the signed message digests, which the Observatory never computes. It counts these signatures and never attempts an attack.
 
 **False positives:** the publicly known nonce for `k = 1/2` (KH-NR-004) also has this shape and is counted by both rules. Expect a few random hits on the full chain.
 
