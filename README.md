@@ -42,6 +42,15 @@ The Bitcoin Hygiene Observatory (`bho`) reads every block from your own Bitcoin 
 The project measures the health of the ecosystem without attacking it: the code has no path from a finding to a private key.
 
 <p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/how-it-works.png">
+    <img src="assets/how-it-works.gif" alt="How bho works, in three steps: blocks come from your own Bitcoin Core node; every input is decoded into its signature, key, and script; documented rules check nonces, keys, sighash types, and quantum exposure; only counts and rates reach the report, never keys or addresses" width="720">
+  </picture>
+</p>
+
+<p align="center"><sub>An illustration, not data: <code>scripts/readme_animation.py</code> draws it.</sub></p>
+
+<p align="center">
   <img src="assets/terminal.png" alt="Terminal session: bho scan, bho verify with every check passing, and the key figures of bho report" width="680">
 </p>
 
@@ -54,7 +63,7 @@ The project measures the health of the ecosystem without attacking it: the code 
 - **Quantum exposure census.** Unspent value behind public keys that are already visible on chain, split by mechanism, output class, value range, and creation year, as a share of tracked value and of issued supply.
 - **Statistics, not anecdotes.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
 - **Population hygiene.** Grinding of nonce commitments against a uniform nonce, multisig policies and their key hygiene, anchor and future witness outputs, mining rewards exposed when paid, how long value stays exposed before it moves, and dust that is unlikely ever to migrate.
-- **Built for a full history.** Parallel decoding, batched writes that keep short-lived outputs in memory, a cache sized to the machine, compact storage (about 190 bytes per signature before indexes, measured on testnet4), resumable runs, retries, and reorg protection. The [runbook](docs/mainnet-runbook.md) explains what limits speed and how to size memory and disk.
+- **Built for a full history.** Parallel decoding, batched writes that keep short-lived outputs in memory, a cache sized to the machine, compact storage (about 190 bytes per signature before indexes, measured on testnet4), progress lines that show where the time goes, resumable runs, retries, and reorg protection. The [runbook](docs/mainnet-runbook.md) explains what limits speed and how to size memory and disk.
 - **Verifiable numbers.** `bho verify` cross-checks the census against figures the node computes itself (`getchaintxstats`, `gettxoutsetinfo`), and every published bundle records the result.
 - **Reproducible publication.** `bho export` writes redacted, checksummed result bundles; `bho site` turns them into a static dashboard; `bho diff` compares two runs.
 - **Engineered for trust.** Zero runtime dependencies, mypy strict, property-based fuzzing of every parser, 90% coverage gate, a regtest smoke test against Bitcoin Core, a weekly end to end run on the public testnet4 network with real wallets, report invariants checked on every run, a browser check of the dashboard, CodeQL, OpenSSF Scorecard, and signed build provenance for releases and container images.
@@ -151,6 +160,7 @@ Every report is a census of every block in the range, opens with the chain state
 | Key usage | Keys by the number of transactions they signed, reuse shares, keys used with both ECDSA and Schnorr |
 | Nonce commitment grinding | Leading zero bits of `r` and `R` against a uniform nonce, by scheme and year: signers searching for short commitments (biased secret nonces are not visible this way) |
 | Multisig composition | Threshold policies in bare, P2SH, P2WSH, and tapscript form, with uncompressed, duplicate, and invalid keys |
+| Tapscript signatures without a key | The tapscript signatures that could not be tied to a key, by script shape (a template with no data in it) and year |
 | Special outputs | Anchors, outputs in the P2MR format of the draft BIP-360 and other unassigned witness versions (all spendable by anyone today), and invalid version 0 programs (spendable by no one) |
 | Quantum exposure | By mechanism, class (with shares of tracked value), value range, creation year, dormancy, and how long keys have been public |
 | Quantum readiness | Exposure and its share of issued supply at every month and year end, what adds and removes exposure, new outputs, value in flight, concentration by key (top 1 to 1,000), mining rewards exposed when paid, holding time and exposure time before spend, dust and uneconomical outputs, and a migration capacity model |
@@ -185,6 +195,8 @@ flowchart LR
 | --- | --- |
 | `script.py` | Script decoding and output template classification |
 | `sig.py` | DER (strict and lax) and BIP340 parsing |
+| `tapstack.py` | Signature attribution in tapscript by following each spend's own stack, and script shapes |
+| `keyforms.py` | The encodings of a public key and the hashes that expose outputs to it |
 | `curve.py` | Public secp256k1 arithmetic: key validity and the table of publicly known values |
 | `extract.py` | Signatures, tracked outputs, spends, revealed keys and scripts, and coverage per input |
 | `store.py` | Compact SQLite schema, atomic per-block writes, deferred covering indexes |
@@ -192,6 +204,7 @@ flowchart LR
 | `rules.py` | Rule catalog, evaluation, and the quantum exposure census |
 | `stats.py` | Coverage, rates, distributions, and series |
 | `security.py` | Value held by keys whose private key is publicly computable, and key usage |
+| `sigpass.py` | One pass over the signatures that the report's rules and statistics share |
 | `quantum.py` | Exposure history, flows, concentration, dormancy, and the migration model |
 | `hygiene.py` | Nonce commitment grinding, multisig composition, special outputs, mining rewards, holding time, and dust |
 | `report.py` | Report assembly, rendering, and result bundles |
@@ -199,14 +212,15 @@ flowchart LR
 | `diff.py` | Comparison of two reports |
 | `site.py` | Static results dashboard with inline SVG charts |
 | `rpc.py` | JSON-RPC client with retries and backoff |
+| `notify.py` | Optional ntfy push notifications with aggregate progress only |
 
 ## Limitations
 
-- Signing keys in legacy multisig and in script path leaves of unusual shape are not attributed, because that needs message digests; repeated nonces there are reported under KH-NR-003. Script path leaves that start with their signature checks (single key, inscription envelopes, `CHECKSIGVERIFY` chains, `CHECKSIGADD` policies) are attributed by stack position.
+- Signing keys in legacy multisig are not attributed, because matching signatures to keys there needs message digests. In Taproot script paths each spend is followed over its own stack, which ties almost every signature to its key (all but 4 of 9.3 million on testnet4 to height 100000); the few left are counted by script shape. Repeated nonces without a key are reported under KH-NR-003.
 - Exposure follows the public point across P2PK, Taproot, P2PKH (compressed and uncompressed), P2WPKH, and P2SH-P2WPKH, but not into single-key P2SH or P2WSH scripts or the uncompressed form of keys seen only compressed, so the exposure figure is a lower bound.
 - Biased secret nonces are not detected: that needs the signed message digests, which the tool never computes.
 - Exposure covers outputs created inside the scanned range; partial scans say so in their caveats.
-- Throughput and database size for mainnet are projections from a testnet4 run (two to three weeks with four workers and roughly 400 to 600 GB before indexes for a full history; see the runbook).
+- Throughput and database size for mainnet are projections from a testnet4 run (two to three weeks with four workers, and roughly 500 to 700 GB before indexes and 700 GB to 1 TB with them for a full history; see the runbook).
 
 ## Roadmap
 

@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- A README animation in three steps (read every block from your node, check every signature and key, publish counts and rates, never keys), drawn by `scripts/readme_animation.py` in the colors of the logo, with a still for readers who ask for reduced motion. It shows no figures.
 - `scripts/capture_fixtures.py` also captures block 91842 (a coinbase that repeats an earlier txid) and block 774628 (an inscription of almost 4 MB), and `--max-tx 0` keeps whole blocks. A new fixture test checks that tapscript signatures without a key match their shape counts and that shapes hold no script data. A unit test covers repeated coinbase txids, which the census tracks once whether the first copy is still in the open batch or on disk. The runbook runs the fixture tests on the mainnet node before the pilot.
 - Faster decoding: each worker keeps the answers of the last 2**18 checks that a key is a point on the curve, which took about half of the decoding time on testnet4 because the same key is checked when it is paid, when it is spent, and for its quality and exposure. On a synthetic block of 1,300 transactions with distinct keys decoding fell from 260 to 180 ms, and to 56 ms when the keys had been seen before. The answers are the same: tables and reports are identical on nine test chains.
 - `--batch-blocks` defaults to 500 instead of 100: on the synthetic database the write cost per block fell by 12 to 20%. Tables and reports are identical with batches of 1, 100, and 500 blocks and with forced early commits.
@@ -61,6 +62,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Documentation brought in line with schema 9 and the latest runs: the README lists the tapscript section and the newer modules and states the remaining attribution limit; the runbook's speed section follows the measured split between decoding and batch commits, recommends 6 to 7 workers on 8 vCPUs and a 1.5 TB database disk, and projects 500 to 700 GB before indexes and 700 GB to 1 TB with them; validation covers the new fixture checks and fast path equivalence.
 - The memory cap of an open batch (`--output-cache-mb`) assumed 400 bytes per pending output; tracemalloc measures about 675, so it now counts 700 and stays within the cap.
 - The index from outputs to key ids, used only by reports, is built after the scan with the other report indexes instead of being updated for every output written.
 - `test_rows_identical_between_modes` compared the report cache, whose stored report carries its build time, so it failed whenever the two scans finished in different seconds. It now skips that table, as the batching tests already did.
