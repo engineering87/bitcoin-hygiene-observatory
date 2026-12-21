@@ -9,6 +9,7 @@ import test_hygiene
 import test_keyforms
 import test_quantum
 import test_security
+import test_tapstack
 
 from bho.report import build_report
 from bho.scanner import plan_scan, run_scan
@@ -28,6 +29,7 @@ CHAINS = {
     "keyforms": test_keyforms.chain,
     "quantum": test_quantum.chain,
     "security": test_security.chain,
+    "tapstack": test_tapstack.chain,
 }
 
 
@@ -51,3 +53,20 @@ def test_invariants_catch_a_mismatch(tmp_path):
     problems = invariants.check(report)
     assert any("history ends" in p for p in problems)
     assert any("yearly blocks" in p for p in problems)
+
+
+@pytest.mark.parametrize("name", sorted(CHAINS))
+def test_script_shapes_count_every_tapscript_signature_without_a_key(tmp_path, name):
+    node = CHAINS[name]()
+    with Store(tmp_path / "s.sqlite") as store:
+        run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        (code,) = store.conn.execute(
+            "SELECT code FROM input_types WHERE name = 'p2tr-script'"
+        ).fetchone()
+        (missing,) = store.conn.execute(
+            "SELECT COUNT(*) FROM signatures WHERE input_type = ? AND key_id IS NULL", (code,)
+        ).fetchone()
+        (shapes,) = store.conn.execute(
+            "SELECT COALESCE(SUM(signatures), 0) FROM script_shapes"
+        ).fetchone()
+    assert missing == shapes

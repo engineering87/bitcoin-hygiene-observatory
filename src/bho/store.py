@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -35,7 +36,7 @@ from . import curve
 from .extract import TxFacts
 from .sig import STANDARD_ECDSA_SIGHASH
 
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 
 INPUT_TYPES: tuple[str, ...] = (
     "p2pk",
@@ -176,7 +177,6 @@ CREATE TABLE IF NOT EXISTS outputs (
     PRIMARY KEY (txid, n)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_outputs_key ON outputs (key);
-CREATE INDEX IF NOT EXISTS idx_outputs_key_id ON outputs (key_id) WHERE key_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS input_coverage (
     height     INTEGER NOT NULL,
     cls        TEXT    NOT NULL,
@@ -202,6 +202,13 @@ CREATE TABLE IF NOT EXISTS multisig (
     invalid      INTEGER NOT NULL,
     occurrences  INTEGER NOT NULL,
     PRIMARY KEY (height, context, m, n, uncompressed, duplicate, invalid)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS script_shapes (
+    height     INTEGER NOT NULL,
+    shape      TEXT    NOT NULL,
+    inputs     INTEGER NOT NULL,
+    signatures INTEGER NOT NULL,
+    PRIMARY KEY (height, shape)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS special_outputs (
     txid       BLOB    NOT NULL,
@@ -298,6 +305,8 @@ _INDEXES = (
     "ON revealed_key_hashes (key_id) WHERE key_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS idx_revealed_script_hashes_key_id "
     "ON revealed_script_hashes (key_id) WHERE key_id IS NOT NULL",
+    # Only reports follow keys to outputs; built after the scan, like the rest.
+    "CREATE INDEX IF NOT EXISTS idx_outputs_key_id ON outputs (key_id) WHERE key_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS idx_outputs_trivial ON outputs (txid, n) WHERE (flags & 2) != 0",
 )
 
@@ -322,6 +331,10 @@ class BlockRows:
     multisig: list[tuple[Any, ...]] = field(default_factory=list)
     special_created: list[tuple[bytes, int, str, int]] = field(default_factory=list)
     special_spent: list[tuple[bytes, int]] = field(default_factory=list)
+    script_shapes: list[tuple[int, str, int, int]] = field(default_factory=list)
+    # Seconds a worker spent on RPC and on decoding this block. Not stored.
+    fetch_seconds: float = 0.0
+    decode_seconds: float = 0.0
 
 
 NONCE_BITS_CAP = 32  # leading zero bits counted up to this value; 32 means 32 or more
@@ -435,6 +448,9 @@ def block_rows(height: int, block_hash: str, block_time: int, facts: TxFacts) ->
     rows.multisig = [(height, *key, n) for key, n in facts.multisig.items()]
     rows.special_created = list(facts.special_created)
     rows.special_spent = list(facts.special_spent)
+    rows.script_shapes = [
+        (height, shape, inputs, sigs) for shape, (inputs, sigs) in facts.script_shapes.items()
+    ]
     return rows
 
 
@@ -450,6 +466,33 @@ def check_sqlite_version(version: str = sqlite3.sqlite_version) -> None:
         raise RuntimeError(
             f"SQLite {version} is too old; bho needs SQLite {need} or later "
             "(use a newer Python build or the container image)"
+        )
+
+
+WRITE_PHASES = ("signatures", "outputs", "spends", "reveals", "tables", "commit")
+
+
+@dataclass
+class WriteStats:
+    """Where block writing spends its time, for the scan progress line.
+
+    ``seconds`` adds up the wall time of each phase of ``write_block`` and of
+    the batch commits. Spends are counted by where the spent output was
+    found: in the batch held in memory, or in the outputs table on disk.
+    """
+
+    seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(WRITE_PHASES, 0.0))
+    spends_memory: int = 0
+    spends_disk: int = 0
+
+    def snapshot(self) -> WriteStats:
+        return WriteStats(dict(self.seconds), self.spends_memory, self.spends_disk)
+
+    def since(self, earlier: WriteStats) -> WriteStats:
+        return WriteStats(
+            {k: v - earlier.seconds.get(k, 0.0) for k, v in self.seconds.items()},
+            self.spends_memory - earlier.spends_memory,
+            self.spends_disk - earlier.spends_disk,
         )
 
 
@@ -483,6 +526,7 @@ class Store:
         self._pending: dict[tuple[bytes, int], list[Any]] = {}
         self._pending_by_key: dict[bytes, set[tuple[bytes, int]]] = {}
         self._blocks_in_batch = 0
+        self.write_stats = WriteStats()
         # Index builds and large GROUP BY queries spill to temporary files.
         # Keep them next to the database (usually the large disk) rather than
         # in /tmp, unless the operator chose a location.
@@ -668,6 +712,7 @@ class Store:
 
     def flush(self) -> None:
         """Write the outputs still unspent in the open batch and commit it."""
+        began = time.perf_counter()
         if self._pending:
             self.conn.executemany(
                 "INSERT OR IGNORE INTO outputs "
@@ -680,6 +725,7 @@ class Store:
         self._pending.clear()
         self._pending_by_key.clear()
         self._blocks_in_batch = 0
+        self.write_stats.seconds["commit"] += time.perf_counter() - began
 
     def rollback_batch(self) -> None:
         """Discard the open batch; the next scan writes those blocks again."""
@@ -700,6 +746,15 @@ class Store:
         ages: dict[tuple[str, str, int], list[int]],
         special: dict[str, list[int]],
     ) -> None:
+        seconds = self.write_stats.seconds
+        mark = time.perf_counter()
+
+        def lap(phase: str) -> None:
+            nonlocal mark
+            now = time.perf_counter()
+            seconds[phase] += now - mark
+            mark = now
+
         if True:  # keeps the block body at its original indentation
             self._snapshot_if_new_period(c, rows)
             c.executemany(
@@ -707,6 +762,7 @@ class Store:
                 "sighash, flags, nonce, s_tag, key_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows.signatures,
             )
+            lap("signatures")
             for txid, n, height, value, cls, key, kid, flags in rows.outputs:
                 exposed = 0
                 cause = ""
@@ -734,13 +790,16 @@ class Store:
                     bump(coinbase, (cls, exposed), 2, 1, value)
                 if exposed:
                     bump(flows, cause, 2, 1, value)
+            lap("outputs")
             for txid, n in sorted(rows.spends):
                 entry = self._pending.pop((txid, n), None)
                 if entry is not None:
+                    self.write_stats.spends_memory += 1
                     born, value, cls, key, _, _, exposed = entry
                     if key is not None:
                         self._pending_by_key[key].discard((txid, n))
                 else:
+                    self.write_stats.spends_disk += 1
                     gone = c.execute(
                         "DELETE FROM outputs WHERE txid = ? AND n = ? "
                         "RETURNING cls, value_sats, exposed, height, key",
@@ -771,6 +830,7 @@ class Store:
                 ).fetchone()
                 if gone is not None:
                     bump(special, gone[0], 4, 0, 0, 1, gone[1])
+            lap("spends")
             for table, column, classes, hashes in (
                 ("revealed_key_hashes", "key_hash", KEY_HASH_CLASSES, rows.revealed_key_hashes),
                 (
@@ -810,6 +870,7 @@ class Store:
                         bump(totals, (cls, 0), 2, -1, -value)
                         bump(totals, (cls, 1), 2, 1, value)
                         bump(flows, "revealed", 2, 1, value)
+            lap("reveals")
             c.executemany(
                 "INSERT INTO exposure_totals (cls, exposed, outputs, value_sats) "
                 "VALUES (?, ?, ?, ?) ON CONFLICT (cls, exposed) DO UPDATE SET "
@@ -843,6 +904,10 @@ class Store:
                 rows.multisig,
             )
             c.executemany(
+                "INSERT INTO script_shapes (height, shape, inputs, signatures) VALUES (?, ?, ?, ?)",
+                rows.script_shapes,
+            )
+            c.executemany(
                 "INSERT INTO special_flows (height, kind, created, created_value, spent, "
                 "spent_value) VALUES (?, ?, ?, ?, ?, ?)",
                 [(rows.height, kind, *vals) for kind, vals in special.items()],
@@ -862,6 +927,7 @@ class Store:
                 "VALUES (?, ?, ?, ?, ?)",
                 (rows.height, rows.block_hash, rows.time, rows.transactions, rows.inputs),
             )
+            lap("tables")
 
     def indexes_ready(self) -> bool:
         names = {

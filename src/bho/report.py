@@ -12,7 +12,7 @@ from .rules import classify_nonces, evaluate
 from .stats import SIGNATURE_METRICS, compute_statistics
 from .store import SCHEMA_VERSION, Store
 
-REPORT_SCHEMA_VERSION = "8"
+REPORT_SCHEMA_VERSION = "9"
 
 
 def build_report(
@@ -71,6 +71,10 @@ def _build(
     statistics["value_at_risk"] = at_risk
     statistics["nonce_grinding"] = hygiene.nonce_grinding(store.conn)
     statistics["multisig"] = hygiene.multisig_composition(store.conn)
+    tapscript = statistics["signatures_by_input_type"].get("p2tr-script", {})
+    statistics["unattributed_tapscript"] = hygiene.script_shapes(
+        store.conn, int(tapscript.get("signatures", 0))
+    )
     statistics["special_outputs"] = hygiene.special_outputs(store.conn)
     statistics["mining_rewards"] = hygiene.mining_rewards(store.conn)
     statistics["holding_time"] = hygiene.holding_time(store.conn)
@@ -261,6 +265,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += _usage_section(stats["key_usage"])
     lines += _nonce_grinding_section(stats["nonce_grinding"])
     lines += _multisig_section(stats["multisig"])
+    lines += _shapes_section(stats["unattributed_tapscript"])
     lines += _special_section(stats["special_outputs"])
     lines += _quantum_section(_rule(report, "KH-QX-001")["result"])
     lines += _readiness_section(report["quantum"])
@@ -406,6 +411,34 @@ def _multisig_section(ms: dict[str, Any]) -> list[str]:
             f"{c['with_invalid_key']:,} | {common} |"
         )
     return [*lines, "", f"_{ms['note']}_", ""]
+
+
+def _shapes_section(sh: dict[str, Any]) -> list[str]:
+    lines = ["## Tapscript signatures without a key", ""]
+    if not sh["unattributed_signatures"]:
+        return [*lines, "Every tapscript signature was tied to the key that checked it.", ""]
+    lines += [
+        f"{sh['unattributed_signatures']:,} of {sh['tapscript_signatures']:,} tapscript "
+        f"signatures ({_pct(sh['unattributed_share'], 2)}), in "
+        f"{sh['unattributed_inputs']:,} inputs, have no key.",
+        "",
+        "| Script shape | Inputs | Signatures | Share | When |",
+        "| --- | ---: | ---: | ---: | --- |",
+    ]
+    for row in sh["by_shape"]:
+        when = (
+            row["first_year"]
+            if row["first_year"] == row["last_year"]
+            else f"{row['first_year']} to {row['last_year']}"
+        )
+        lines.append(
+            f"| `{row['shape']}` | {row['inputs']:,} | {row['signatures']:,} | "
+            f"{_pct(row['share'], 2)} | {when} |"
+        )
+    other = sh["other_shapes"]
+    if other["signatures"]:
+        lines.append(f"| other shapes | {other['inputs']:,} | {other['signatures']:,} | | |")
+    return [*lines, "", f"_{sh['note']}_", ""]
 
 
 def _special_section(sp: dict[str, Any]) -> list[str]:

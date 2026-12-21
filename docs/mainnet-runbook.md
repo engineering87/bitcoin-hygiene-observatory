@@ -83,11 +83,20 @@ bho scan --db /data/census.sqlite --workers 4 --watch-disk ~/.bitcoin 2>&1 | tee
 - The scan starts at genesis on a new database and stops six blocks below the tip.
 - Ctrl+C or a low disk stop commits every completed block; a crash or a reboot loses at most the open batch (`--batch-blocks`, 100 by default). Run the same command again to resume.
 - Node restarts and timeouts are retried automatically with backoff (up to about 8 minutes per call).
-- Measured on testnet4 (heights 0 to 100000, 29.4 million signatures, 4 workers on a 4 vCPU GitHub runner): about 2,000 signatures per second once blocks are full, and a database of 4.74 GB before the report builds its indexes, about 160 bytes per signature including the unspent output and key hash tables.
+- Measured on testnet4 (heights 0 to 100000, 29.4 million signatures, 4 workers on a 4 vCPU GitHub runner, batches of 100 blocks): the scan took 2 h 37 min. It ran at about 18,000 signatures per second while the database was under 1 GB and at 2,000 to 4,500 once it passed 1.5 GB. The database was 6.47 GB at the end of the scan (about 220 bytes per signature, including the unspent output and key hash tables) and 7.9 GB with the report indexes; verify, the indexes, and every report took about 18 minutes.
 - Projected for mainnet from that rate: with 2.5 to 3.5 billion signatures, two to three weeks with four workers, and roughly 400 to 600 GB before indexes, more with them. These are projections from a test network; the pilot gives the real numbers for your machine. More vCPUs and workers shorten the scan if the node keeps up with the requests.
 - Early blocks are tiny, so the progress rate falls as the scan reaches recent years.
 
-Each progress line shows the database size and the lowest free space across the watched disks. The scan stops cleanly, with exit status 3, when the database disk or the disk of a `--watch-disk` folder falls below `--min-free-gb` (2 GB by default). Bitcoin Core shuts itself down when its own disk runs out, so watch the node's data folder too if it shares a disk with anything that grows. Every block written before the stop is kept: free space or move the database, then run the same command to resume.
+Each progress line shows the database size and the lowest free space across the watched disks. Three indented lines follow it and break down the interval since the previous line:
+
+```
+height 74999: 22,325,467 signatures, 10.6 blocks/s, 25,001 to go (>= 0.7 h), 5.39 GB db, 19.9 GB free
+  last 5,000 blocks in 2,933 s: waiting for blocks 4%, writing 95%
+  writing: signatures 6%, outputs 22%, spends 41%, reveals 18%, tables 3%, commit 10%
+  per block: 310 ms RPC and 820 ms decoding in a worker; 1,180,322 spends, 58% found in memory
+```
+
+(The figures are an illustration.) **Waiting for blocks** is time the writer spent waiting for workers: when it dominates, add workers or check that the node keeps up. **Writing** splits into its phases: `outputs` inserts new outputs and checks whether their key or script hash was revealed before; `spends` removes spent outputs, from the batch in memory or from the outputs table on disk; `reveals` records newly revealed hashes and marks outputs that share them; `commit` writes the outputs still unspent at the end of a batch. When `spends` dominates and few spends are found in memory, the outputs table no longer fits in memory: raise `--sqlite-cache-mb` or the disk's IOPS, or raise `--output-cache-mb` and `--batch-blocks` so more outputs die in memory. The RPC and decoding times are per block inside one worker, so with four workers the writer receives blocks up to four times faster than one worker would deliver them. The scan stops cleanly, with exit status 3, when the database disk or the disk of a `--watch-disk` folder falls below `--min-free-gb` (2 GB by default). Bitcoin Core shuts itself down when its own disk runs out, so watch the node's data folder too if it shares a disk with anything that grows. Every block written before the stop is kept: free space or move the database, then run the same command to resume.
 
 ## 6. Verify
 

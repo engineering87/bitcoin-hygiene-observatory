@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from . import curve, keyforms
+from . import curve, keyforms, tapstack
 from . import script as sc
 from .script import OutputClass
 from .sig import SIGHASH_SINGLE, Signature, parse_ecdsa, parse_schnorr
@@ -83,6 +83,14 @@ class TxFacts:
     # Anchors, future witness versions, invalid v0 programs (script.special_output)
     special_created: list[tuple[bytes, int, str, int]] = field(default_factory=list)
     special_spent: list[tuple[bytes, int]] = field(default_factory=list)
+    # Tapscript shape (tapstack.script_shape) -> [inputs, signatures] for
+    # signatures that could not be tied to a key.
+    script_shapes: dict[str, list[int]] = field(default_factory=dict)
+
+    def count_shape(self, tapscript: bytes, signatures: int) -> None:
+        entry = self.script_shapes.setdefault(tapstack.script_shape(tapscript), [0, 0])
+        entry[0] += 1
+        entry[1] += signatures
 
     def count_input(self, cls: str, signed: bool, value_sats: int = 0) -> None:
         entry = self.coverage.setdefault(cls, [0, 0, 0])
@@ -101,6 +109,10 @@ class TxFacts:
             self.multisig[key] = self.multisig.get(key, 0) + n
         self.special_created.extend(other.special_created)
         self.special_spent.extend(other.special_spent)
+        for shape, (inputs, sigs) in other.script_shapes.items():
+            entry = self.script_shapes.setdefault(shape, [0, 0])
+            entry[0] += inputs
+            entry[1] += sigs
         self.transactions += other.transactions
         self.inputs += other.inputs
         for cls, (n, signed, value) in other.coverage.items():
@@ -193,9 +205,10 @@ class _Collector:
 
     def add(
         self, signature: Signature | None, pubkey: bytes | None, input_type: str, legacy: bool
-    ) -> None:
+    ) -> int:
+        """Record one signature; return 1 if it parsed and was recorded, else 0."""
         if signature is None:
-            return
+            return 0
         bug = (
             signature.scheme == "ecdsa"
             and legacy
@@ -220,6 +233,7 @@ class _Collector:
             )
         )
         self.index += 1
+        return 1
 
     def scan_ecdsa(self, items: list[bytes], input_type: str, legacy: bool) -> None:
         for item in items:
@@ -265,24 +279,44 @@ def _taproot_input(col: _Collector, output_key: bytes, witness: list[bytes]) -> 
     budget = sc.count_checksig(tapscript)
     if budget == 0:
         return
-    # Key i of a CHECKSIG chain or a CHECKSIGADD policy checks the i-th stack
-    # item from the top, just below the script; an empty item is a key that
-    # did not sign.
     signers = sc.tapscript_key_chain(tapscript)
     if len(signers) > 1:
         record_multisig(col.tx, "tapscript", sc.Multisig(len(signers), tuple(signers)))
-    elif policy is not None and len(policy.keys[0]) == 32:
-        signers = list(policy.keys)
     items = stack[:-2]
+    # Running the script over its stack ties each signature to the key that
+    # checked it, wherever the check sits in the script.
+    checks = tapstack.signature_checks(tapscript, items)
+    if checks is not None:
+        unattributed = 0
+        for sig, key in checks:
+            if len(key) == 32:
+                # The key verified a signature, so it is a valid point, and it
+                # may have come from the witness rather than the script.
+                known_key(col.tx, key, checked=True)
+                col.add(parse_schnorr(sig), key, "p2tr-script", legacy=False)
+            else:
+                # A key type BIP342 leaves for future upgrades: not checked.
+                unattributed += col.add(parse_schnorr(sig), None, "p2tr-script", legacy=False)
+        if unattributed:
+            col.tx.count_shape(tapscript, unattributed)
+        return
+    # The run could not be followed: fall back to position rules. Key i of a
+    # CHECKSIG chain or a CHECKSIGADD policy checks the i-th stack item from
+    # the top, just below the script; an empty item is a key that did not sign.
+    if len(signers) <= 1 and policy is not None and len(policy.keys[0]) == 32:
+        signers = list(policy.keys)
     if signers and len(items) >= len(signers):
         for i, key in enumerate(signers):
             item = items[-1 - i]
             if len(item) in (64, 65):
                 col.add(parse_schnorr(item), key, "p2tr-script", legacy=False)
         return
-    candidates = [item for item in stack[:-2] if len(item) in (64, 65)]
+    candidates = [item for item in items if len(item) in (64, 65)]
+    unattributed = 0
     for item in candidates[:budget]:
-        col.add(parse_schnorr(item), None, "p2tr-script", legacy=False)
+        unattributed += col.add(parse_schnorr(item), None, "p2tr-script", legacy=False)
+    if unattributed:
+        col.tx.count_shape(tapscript, unattributed)
 
 
 def _input_facts(tx: TxFacts, vin_obj: dict[str, Any], col: _Collector) -> str:

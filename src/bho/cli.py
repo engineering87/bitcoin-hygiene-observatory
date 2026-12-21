@@ -239,7 +239,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
         def progress(line: str) -> None:
             print(line, file=sys.stderr, flush=True)
-            heartbeat(line)
+            if not line.startswith(" "):
+                # Indented lines break down timings; notifications carry totals.
+                heartbeat(line)
 
         if not keyforms.fast():
             print(

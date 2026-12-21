@@ -6,7 +6,7 @@
 - Last block hash: `0000000000000000000000000000000000000000000000000000000000000003`
 - Chain state as of: 2024-01-01 00:00 UTC (first block: 2016-01-01 00:00 UTC)
 - Evidence mode: redacted
-- Generated: 2026-12-15T00:00:00+00:00
+- Generated: 2026-12-21T00:00:00+00:00
 
 Every figure is an exact count over every block in the range: a census, not a sample. The one exception is the migration capacity model, an estimate with stated assumptions. Rates are shares of the stated denominator. Values are in BTC with all eight decimals. Aggregates never identify a key, address, or transaction.
 
@@ -182,6 +182,10 @@ _Zero bits are counted up to 32; the last bucket means 32 or more. Those nonces 
 ## Multisig composition
 
 No multisig policies found.
+
+## Tapscript signatures without a key
+
+Every tapscript signature was tied to the key that checked it.
 
 ## Outputs left to anyone or to no one
 

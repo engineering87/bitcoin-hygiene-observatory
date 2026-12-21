@@ -55,6 +55,24 @@ def check(report: dict[str, Any]) -> list[str]:
 
     sigs = stats["signatures"]["signatures"]
     by_type = sum(t["signatures"] for t in stats["signatures_by_input_type"].values())
+
+    # Tapscript signatures without a key: shapes add up, and they fit among the
+    # tapscript signatures and the signatures that have no key.
+    sh = stats.get("unattributed_tapscript")
+    if sh is not None:
+        listed = sum(r["signatures"] for r in sh["by_shape"]) + sh["other_shapes"]["signatures"]
+        expect(
+            listed == sh["unattributed_signatures"],
+            f"script shapes sum {listed} != {sh['unattributed_signatures']}",
+        )
+        expect(
+            sh["unattributed_signatures"] <= sh["tapscript_signatures"],
+            "more unattributed tapscript signatures than tapscript signatures",
+        )
+        expect(
+            sh["unattributed_signatures"] <= sigs - stats["signatures"]["attributed"],
+            "unattributed tapscript signatures exceed the signatures without a key",
+        )
     expect(by_type == sigs, f"signatures by input type {by_type} != {sigs}")
     by_sighash = sum(t["signatures"] for t in stats["signatures_by_sighash"].values())
     expect(by_sighash == sigs, f"signatures by sighash {by_sighash} != {sigs}")

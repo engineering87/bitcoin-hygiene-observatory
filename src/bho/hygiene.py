@@ -223,6 +223,75 @@ def multisig_composition(conn: sqlite3.Connection, top: int = 12) -> dict[str, A
     }
 
 
+# Unattributed tapscript signatures ------------------------------------------
+
+MIN_SHAPE_INPUTS = 10  # shapes seen in fewer inputs are merged into "other shapes"
+
+
+def script_shapes(
+    conn: sqlite3.Connection, tapscript_signatures: int, top: int = 15
+) -> dict[str, Any]:
+    """Tapscript signatures that no key could be tied to, by script shape.
+
+    A shape is the script with every push replaced by its length, so it
+    names a kind of script, not a script. Shapes seen in fewer than
+    MIN_SHAPE_INPUTS inputs are merged, so a rare template cannot point at
+    one transaction.
+    """
+    total_inputs, total_sigs = conn.execute(
+        "SELECT COALESCE(SUM(inputs), 0), COALESCE(SUM(signatures), 0) FROM script_shapes"
+    ).fetchone()
+    shapes = []
+    shown_inputs = shown_sigs = 0
+    for shape, inputs, sigs, first, last in conn.execute(
+        f"SELECT s.shape, SUM(s.inputs), SUM(s.signatures), MIN({_year()}), MAX({_year()}) "
+        "FROM script_shapes s JOIN scanned_blocks b ON b.height = s.height "
+        "GROUP BY s.shape HAVING SUM(s.inputs) >= ? "
+        "ORDER BY SUM(s.signatures) DESC, s.shape LIMIT ?",
+        (MIN_SHAPE_INPUTS, top),
+    ):
+        shapes.append(
+            {
+                "shape": shape,
+                "inputs": int(inputs),
+                "signatures": int(sigs),
+                "share": _ratio(sigs, total_sigs),
+                "first_year": first,
+                "last_year": last,
+            }
+        )
+        shown_inputs += int(inputs)
+        shown_sigs += int(sigs)
+    yearly = [
+        {"period": y, "inputs": int(i), "signatures": int(n)}
+        for y, i, n in conn.execute(
+            f"SELECT {_year()}, SUM(s.inputs), SUM(s.signatures) FROM script_shapes s "
+            "JOIN scanned_blocks b ON b.height = s.height GROUP BY 1 ORDER BY 1"
+        )
+    ]
+    return {
+        "unattributed_inputs": int(total_inputs),
+        "unattributed_signatures": int(total_sigs),
+        "tapscript_signatures": int(tapscript_signatures),
+        "unattributed_share": _ratio(total_sigs, tapscript_signatures),
+        "by_shape": shapes,
+        "other_shapes": {
+            "inputs": int(total_inputs) - shown_inputs,
+            "signatures": int(total_sigs) - shown_sigs,
+        },
+        "yearly": yearly,
+        "note": (
+            "Signatures in tapscript spends that no key could be tied to. Each spend is run "
+            "over its own stack to see which key checked which signature; these are the "
+            "spends where the run depends on a value bho does not compute (a hash or a "
+            "comparison) or uses an opcode it does not follow, or where the key is of a type "
+            "reserved for upgrades. A shape replaces every push with its length "
+            "(<data...> is a run of other pushes). Shapes seen in fewer than "
+            f"{MIN_SHAPE_INPUTS} inputs are merged into other shapes."
+        ),
+    }
+
+
 # Special outputs ------------------------------------------------------------
 
 

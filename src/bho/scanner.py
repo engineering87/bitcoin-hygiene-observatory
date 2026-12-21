@@ -20,7 +20,7 @@ from typing import Any
 
 from .extract import extract_block
 from .rpc import NodeApi, RpcError
-from .store import BlockRows, Store, block_rows
+from .store import WRITE_PHASES, BlockRows, Store, WriteStats, block_rows
 
 MIN_NODE_VERSION = 250000  # oldest supported release; verbosity 3 exists since 23.0
 
@@ -97,11 +97,16 @@ def plan_scan(
 
 def fetch_rows(node: NodeApi, height: int) -> BlockRows:
     """Fetch one block and convert it to database rows."""
+    began = time.perf_counter()
     block_hash = node.call("getblockhash", height)
     block = node.call("getblock", block_hash, 3)
     if int(block["height"]) != height:
         raise RpcError(f"node returned height {block['height']} for {height}")
-    return block_rows(height, block_hash, int(block["time"]), extract_block(block))
+    fetched = time.perf_counter()
+    rows = block_rows(height, block_hash, int(block["time"]), extract_block(block))
+    rows.fetch_seconds = fetched - began
+    rows.decode_seconds = time.perf_counter() - fetched
+    return rows
 
 
 _WORKER_NODE: Any = None
@@ -160,6 +165,8 @@ class _DiskGuard:
 
 
 class _Progress:
+    """Progress lines: totals since the start, then where the last interval went."""
+
     def __init__(
         self,
         plan: ScanPlan,
@@ -167,24 +174,44 @@ class _Progress:
         report: Callable[[str], None],
         db_path: str,
         guard: _DiskGuard,
+        stats: WriteStats | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self.plan = plan
         self.every = max(1, every)
         self.report = report
         self.db_path = db_path
         self.guard = guard
-        self.began = time.monotonic()
+        self.clock = clock
+        self.began = clock()
         self.written = 0
         self.signatures = 0
+        self.stats = stats if stats is not None else WriteStats()
+        self._reset()
 
-    def tick(self, rows: BlockRows) -> None:
+    def _reset(self) -> None:
+        self.mark = self.clock()
+        self.mark_stats = self.stats.snapshot()
+        self.blocks = 0
+        self.waited = 0.0
+        self.writing = 0.0
+        self.fetching = 0.0
+        self.decoding = 0.0
+
+    def tick(self, rows: BlockRows, waited: float = 0.0, writing: float = 0.0) -> None:
         self.written += 1
         self.signatures += len(rows.signatures)
+        self.blocks += 1
+        self.waited += waited
+        self.writing += writing
+        self.fetching += rows.fetch_seconds
+        self.decoding += rows.decode_seconds
         if self.written % DISK_CHECK_EVERY == 0:
             self.guard.check()
         if self.written % self.every:
             return
-        elapsed = max(time.monotonic() - self.began, 1e-9)
+        now = self.clock()
+        elapsed = max(now - self.began, 1e-9)
         rate = self.written / elapsed
         remaining = self.plan.stop - rows.height
         eta_h = remaining / rate / 3600 if rate else float("inf")
@@ -194,6 +221,30 @@ class _Progress:
             f"{remaining:,} to go (>= {eta_h:.1f} h), "
             f"{database_bytes(self.db_path) / GB:.2f} GB db, {free / GB:.1f} GB free"
         )
+        for line in self.interval_lines(now):
+            self.report(line)
+        self._reset()
+
+    def interval_lines(self, now: float) -> list[str]:
+        """Where the time since the last progress line went, as indented lines."""
+        wall = max(now - self.mark, 1e-9)
+        delta = self.stats.since(self.mark_stats)
+        phases = sum(delta.seconds.values()) or 1e-9
+        parts = ", ".join(f"{name} {_pct(delta.seconds[name], phases)}" for name in WRITE_PHASES)
+        spends = delta.spends_memory + delta.spends_disk
+        per_block = 1000 / max(self.blocks, 1)
+        return [
+            f"  last {self.blocks:,} blocks in {wall:,.0f} s: waiting for blocks "
+            f"{_pct(self.waited, wall)}, writing {_pct(self.writing, wall)}",
+            f"  writing: {parts}",
+            f"  per block: {self.fetching * per_block:,.0f} ms RPC and "
+            f"{self.decoding * per_block:,.0f} ms decoding in a worker; {spends:,} spends, "
+            f"{_pct(delta.spends_memory, spends)} found in memory",
+        ]
+
+
+def _pct(part: float, whole: float) -> str:
+    return f"{100 * part / whole:.0f}%" if whole > 0 else "0%"
 
 
 def run_scan(
@@ -219,7 +270,7 @@ def run_scan(
     guard = _DiskGuard(store.path, watch_paths, min_free_bytes)
     guard.check()
     store.drop_indexes()
-    tracker = _Progress(plan, progress_every, report, store.path, guard)
+    tracker = _Progress(plan, progress_every, report, store.path, guard, store.write_stats)
     try:
         _scan(node, store, plan, tracker, workers)
     except BaseException:
@@ -238,9 +289,11 @@ def _scan(node: NodeApi, store: Store, plan: ScanPlan, tracker: _Progress, worke
     heights = range(plan.start, plan.stop + 1)
     if workers <= 1:
         for height in heights:
+            began = time.perf_counter()
             rows = fetch_rows(node, height)
+            fetched = time.perf_counter()
             store.write_block(rows)
-            tracker.tick(rows)
+            tracker.tick(rows, fetched - began, time.perf_counter() - fetched)
         return
 
     window = workers * 4
@@ -261,9 +314,11 @@ def _scan(node: NodeApi, store: Store, plan: ScanPlan, tracker: _Progress, worke
         next_height = plan.start
         try:
             while pending:
+                began = time.perf_counter()
                 rows = pending.pop(next_height).result()
+                fetched = time.perf_counter()
                 store.write_block(rows)
-                tracker.tick(rows)
+                tracker.tick(rows, fetched - began, time.perf_counter() - fetched)
                 next_height += 1
                 following = next(upcoming, None)
                 if following is not None:

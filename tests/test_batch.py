@@ -114,8 +114,8 @@ def test_stop_between_blocks_keeps_every_completed_block(tmp_path):
 
     original_tick = scanner._Progress.tick
 
-    def tick(self, rows):
-        original_tick(self, rows)
+    def tick(self, rows, *timings):
+        original_tick(self, rows, *timings)
         seen.append(rows.height)
         if rows.height == 2:
             raise Stop  # like DiskSpaceLow or Ctrl+C between blocks
