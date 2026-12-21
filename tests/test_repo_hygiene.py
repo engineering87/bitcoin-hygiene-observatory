@@ -65,10 +65,10 @@ def files():
             text=True,
             check=True,
         ).stdout
+        # A file deleted from disk but still tracked is still in the next checkout
+        # (and in CI), so it is listed too: commit the deletion to clear it.
         for name in filter(None, listed.split("\0")):
-            path = ROOT / name
-            if path.is_file():
-                yield path
+            yield ROOT / name
         return
     for path in ROOT.rglob("*"):
         if path.is_file() and not SKIP_DIRS.intersection(path.relative_to(ROOT).parts):
@@ -79,7 +79,7 @@ def texts():
     for path in files():
         try:
             yield path, path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
+        except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
             continue
 
 
