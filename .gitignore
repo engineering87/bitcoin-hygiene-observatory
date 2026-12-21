@@ -16,3 +16,14 @@ dist/
 # results/ and the docs must stay tracked.
 /report*.json
 /report*.md
+# Full evidence lists the inputs behind nonce findings: never commit it
+# (ETHICS.md). Keep it outside the repository; these catch the usual names.
+*full*.json
+*evidence*.json
+# Local logs, downloads, and caches.
+*.log
+*.whl
+.mypy_cache/
+.coverage
+.hypothesis/
+/screenshots/

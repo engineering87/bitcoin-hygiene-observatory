@@ -125,7 +125,7 @@ The node image is built from the official Bitcoin Core release tarball, checked 
 ### On an Azure virtual machine
 
 ```bash
-RESOURCE_GROUP=bho-census LOCATION=westeurope SSH_SOURCE=203.0.113.7/32 \
+RESOURCE_GROUP=<group> VM_NAME=<name> LOCATION=<region> SSH_SOURCE=<your ip>/32 \
   bash scripts/azure/create_vm.sh                       # on your computer
 sudo bash scripts/azure/setup_vm.sh                     # on the machine
 ```

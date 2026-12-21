@@ -5,14 +5,14 @@
 # from the environment; nothing about your subscription lives in the
 # repository. Safe to run again: existing resources are kept as they are.
 #
-# Required:
-#   RESOURCE_GROUP   resource group to create or reuse, such as bho-census
-#   LOCATION         Azure region, such as westeurope
-#   SSH_SOURCE       address range allowed to reach SSH, such as 203.0.113.7/32
+# Required (no defaults, so nothing about your deployment lives in the repository):
+#   RESOURCE_GROUP   resource group to create or reuse
+#   VM_NAME          machine name; disks and the security group take it as a prefix
+#   LOCATION         Azure region
+#   SSH_SOURCE       your address range allowed to reach SSH, as a.b.c.d/32
 #
 # Optional (defaults in brackets):
 #   ZONE             availability zone; Premium SSD v2 needs one [1]
-#   VM_NAME          [bho-census]
 #   VM_SIZE          8 vCPUs and 64 GB suit a full scan [Standard_E8s_v5]
 #   IMAGE            [Canonical:ubuntu-24_04-lts:server:latest]
 #   ADMIN_USER       [azureuser]
@@ -22,17 +22,21 @@
 #   NODE_DISK_GB, NODE_DISK_IOPS, NODE_DISK_MBPS   node disk [1024, 5000, 200]
 #   DB_DISK_GB, DB_DISK_IOPS, DB_DISK_MBPS         database disk [2048, 3000, 125]
 #   TAGS             resource tags, space separated [project=bitcoin-hygiene-observatory]
-#   DRY_RUN=1        print the az commands instead of running them
+#   DRY_RUN=1        print the cost estimate and the az commands, create nothing
+#   CONFIRM=yes      skip the question after the cost estimate
+#   SCAN_VM_SIZE, SCAN_DB_DISK_GB, SCAN_DB_DISK_IOPS, SCAN_DB_DISK_MBPS, SYNC_DAYS,
+#   SCAN_DAYS        the scan phase of the estimate (see estimate_cost.sh)
 #
 # The database disk starts at the baseline performance of Premium SSD v2;
 # raise it before the scan with scripts/azure/disk_performance.sh.
 set -euo pipefail
 
-: "${RESOURCE_GROUP:?set RESOURCE_GROUP, such as bho-census}"
-: "${LOCATION:?set LOCATION, such as westeurope}"
-: "${SSH_SOURCE:?set SSH_SOURCE to the address range allowed to reach SSH, such as 203.0.113.7/32}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+: "${RESOURCE_GROUP:?set RESOURCE_GROUP to the resource group to create or reuse}"
+: "${VM_NAME:?set VM_NAME to the machine name}"
+: "${LOCATION:?set LOCATION to the Azure region}"
+: "${SSH_SOURCE:?set SSH_SOURCE to your address range allowed to reach SSH, as a.b.c.d/32}"
 ZONE="${ZONE:-1}"
-VM_NAME="${VM_NAME:-bho-census}"
 VM_SIZE="${VM_SIZE:-Standard_E8s_v5}"
 IMAGE="${IMAGE:-Canonical:ubuntu-24_04-lts:server:latest}"
 ADMIN_USER="${ADMIN_USER:-azureuser}"
@@ -93,6 +97,20 @@ if [[ "$DISK_SKU" == "PremiumV2_LRS" ]]; then
   if [[ " $disk_zones " != *" $ZONE "* ]]; then
     echo "Premium SSD v2 is not offered in $LOCATION zone $ZONE (zones: ${disk_zones:-none}); pick another region or zone, or set DISK_SKU=Premium_LRS" >&2
     exit 2
+  fi
+fi
+
+step "cost estimate"
+LOCATION="$LOCATION" VM_SIZE="$VM_SIZE" NODE_DISK_GB="$NODE_DISK_GB" NODE_DISK_IOPS="$NODE_DISK_IOPS" \
+  NODE_DISK_MBPS="$NODE_DISK_MBPS" DB_DISK_GB="$DB_DISK_GB" DB_DISK_IOPS="$DB_DISK_IOPS" \
+  DB_DISK_MBPS="$DB_DISK_MBPS" bash "$HERE/estimate_cost.sh" ||
+  echo "the estimate failed; check the Azure pricing calculator before going on" >&2
+if [[ "${DRY_RUN:-0}" != "1" && "${CONFIRM:-}" != "yes" ]]; then
+  echo
+  read -r -p "Type the machine name ($VM_NAME) to create these resources, anything else to stop: " answer
+  if [[ "$answer" != "$VM_NAME" ]]; then
+    echo "stopped; nothing was created"
+    exit 1
   fi
 fi
 

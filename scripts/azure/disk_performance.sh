@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Change the performance of a Premium SSD v2 disk while it stays attached.
 #
-#   RESOURCE_GROUP=bho-census bash scripts/azure/disk_performance.sh DISK IOPS MBPS
+#   RESOURCE_GROUP=<group> bash scripts/azure/disk_performance.sh <vm name>-db IOPS MBPS
 #
 # Raise the database disk for the weeks of the scan (for example 20000 IOPS
 # and 600 MB/s) and lower it afterwards (3000 and 125 are the baseline that

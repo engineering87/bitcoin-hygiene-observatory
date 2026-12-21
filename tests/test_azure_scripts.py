@@ -1,6 +1,7 @@
 """The Azure scripts: VM creation against a fake az, units, and the sync wait."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,9 @@ def fake_az(tmp_path, v2_zones="1 2 3"):
     az = bin_dir / "az"
     az.write_text(FAKE_AZ)
     az.chmod(0o755)
+    curl = bin_dir / "curl"
+    curl.write_text((ROOT / "tests" / "fake_curl.sh").read_text())
+    curl.chmod(0o755)
     key = tmp_path / "id.pub"
     key.write_text("ssh-ed25519 AAAATEST test\n")
     log = tmp_path / "az.log"
@@ -43,16 +47,24 @@ def fake_az(tmp_path, v2_zones="1 2 3"):
         "AZ_LOG": str(log),
         "V2_ZONES": v2_zones,
         "RESOURCE_GROUP": "rg-test",
+        "VM_NAME": "test-vm",
         "LOCATION": "westeurope",
         "SSH_SOURCE": "203.0.113.7/32",
         "SSH_PUBLIC_KEY": str(key),
+        "CURL_LOG": str(tmp_path / "curl.log"),
+        "CONFIRM": "yes",
     }
     return env, log
 
 
-def run(script, env, *args):
+def run(script, env, *args, answer=None):
     return subprocess.run(
-        ["bash", str(AZURE / script), *args], env=env, capture_output=True, text=True, timeout=60
+        ["bash", str(AZURE / script), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        input=answer,
     )
 
 
@@ -76,7 +88,7 @@ def test_create_vm_builds_a_regular_zonal_machine_with_two_unshared_disks(tmp_pa
     for part in (
         "--zone 1",
         "--priority Regular",
-        "--nsg bho-census-nsg",
+        "--nsg test-vm-nsg",
         "--size Standard_E8s_v5",
     ):
         assert part in vm
@@ -211,5 +223,66 @@ def test_wait_for_node_stops_when_the_index_is_off(tmp_path):
 
 def test_disk_performance_checks_its_arguments(tmp_path):
     env, _ = fake_az(tmp_path)
-    done = run("disk_performance.sh", env, "bho-census-db", "fast", "600")
+    done = run("disk_performance.sh", env, "test-vm-db", "fast", "600")
     assert done.returncode == 2 and "whole numbers" in done.stderr
+
+
+def test_estimate_adds_up_list_prices_and_skips_windows_and_spot(tmp_path):
+    env, _ = fake_az(tmp_path)
+    env.update(
+        VM_SIZE="Standard_E4s_v5",
+        NODE_DISK_IOPS="3000",
+        NODE_DISK_MBPS="125",
+        DB_DISK_GB="1024",
+        SYNC_DAYS="4",
+        SCAN_DAYS="21",
+    )
+    done = run("estimate_cost.sh", env)
+    assert done.returncode == 0, done.stderr
+    out = done.stdout
+    # Sync: VM 0.25 x 24 = 6.00; OS disk 7.3 / 730 x 24 = 0.24; two 1024 GiB disks at
+    # 0.0001 x 24 = 2.4576 each; no performance above the baseline; IP 0.12.
+    assert "VM Standard_E4s_v5 (Linux)" in out and "    6.00 EUR/d" in out
+    sync_total = 6.00 + 0.24 + 2 * 2.46 + 0.12
+    days = re.findall(r"per day\s+([\d.]+) EUR/d", out)
+    assert days[0] == f"{sync_total:.2f}"
+    # Scan: 12.00 + 0.24 + 2.46 + 4.92 + 17,000 x 0.00001 x 24 + 475 x 0.0001 x 24 + 0.12.
+    assert days[1] == f"{12.00 + 0.24 + 2.46 + 4.92 + 4.08 + 1.14 + 0.12:.2f}"
+    whole = 4 * float(days[0]) + 21 * float(days[1])
+    assert f"about {whole:.2f} EUR" in out
+    # Scan: the machine price is on the second page; the database disk pays for
+    # 17,000 IOPS and 475 MB/s above the baseline.
+    assert "VM Standard_E8s_v5 (Linux)" in out and "   12.00 EUR/d" in out
+    assert "17000 IOPS above 3000" in out and "475 MB/s above 125" in out
+    assert "Whole run: 4 days of sync and pilot, 21 days of scan" in out
+    assert "n/a" not in out
+
+
+def test_estimate_marks_prices_it_cannot_find(tmp_path):
+    env, _ = fake_az(tmp_path)
+    done = run("estimate_cost.sh", {**env, "LOCATION": "nowhere", "VM_SIZE": "Standard_X1"})
+    assert done.returncode == 0
+    assert "n/a" in done.stdout and "total is incomplete" in done.stderr
+
+
+def test_create_vm_asks_before_creating(tmp_path):
+    env, log = fake_az(tmp_path)
+    env = {k: v for k, v in env.items() if k != "CONFIRM"}
+    stopped = run("create_vm.sh", env, answer="no\n")
+    assert stopped.returncode == 1 and "nothing was created" in stopped.stdout
+    assert "Whole run" in stopped.stdout
+    assert not [
+        c for c in log.read_text().splitlines() if c.startswith(("vm create", "group create"))
+    ]
+    go = run("create_vm.sh", env, answer="test-vm\n")
+    assert go.returncode == 0, go.stderr
+    assert any(c.startswith("vm create") for c in log.read_text().splitlines())
+
+
+@pytest.mark.parametrize("name", ["RESOURCE_GROUP", "VM_NAME", "LOCATION", "SSH_SOURCE"])
+def test_create_vm_has_no_built_in_deployment_names(tmp_path, name):
+    env, log = fake_az(tmp_path)
+    env.pop(name)
+    done = run("create_vm.sh", env)
+    assert done.returncode != 0 and f"set {name}" in done.stderr
+    assert not log.exists()

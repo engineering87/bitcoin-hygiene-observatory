@@ -214,21 +214,22 @@ On a cloud virtual machine, size it as in section 1: at least 4 vCPUs and 32 to 
 
 | Script | Runs on | Does |
 | --- | --- | --- |
-| `create_vm.sh` | your computer, with the Azure CLI | Checks that the size and Premium SSD v2 are offered in the zone, then creates the resource group, a network security group that admits SSH from your address range only, a regular (not Spot) zonal Ubuntu 24.04 machine (default `Standard_E8s_v5`, 8 vCPUs, 64 GB), and two Premium SSD v2 data disks (node on LUN 0, database on LUN 1, no host caching). It turns scheduled shutdown off. `DRY_RUN=1` prints the commands. |
-| `setup_vm.sh` | the machine, as root | Formats and mounts the data disks by UUID (only if empty), creates the `bitcoin` and `bho` users, installs Bitcoin Core after checking `SHA256SUMS` and at least three builder signatures, writes `bitcoin.conf` and `/etc/bho/census.env`, installs bho in `/opt/bho`, installs the services below, starts the node, keeps logs across reboots, stops automatic reboots after updates, and allows only SSH through the firewall. |
+| `create_vm.sh` | your computer, with the Azure CLI | Checks that the size and Premium SSD v2 are offered in the zone, then creates the resource group, a network security group that admits SSH from your address range only, a regular (not Spot) zonal Ubuntu 24.04 machine (default `Standard_E8s_v5`, 8 vCPUs, 64 GB), and two Premium SSD v2 data disks (node on LUN 0, database on LUN 1, no host caching). It turns scheduled shutdown off. Before creating anything it prints a cost estimate and asks you to type the machine name; `DRY_RUN=1` prints the estimate and the commands. |
+| `setup_vm.sh` | the machine, as root | Formats and mounts the data disks by UUID (only if empty), creates the `bitcoin` and `bho` users, installs Bitcoin Core after checking `SHA256SUMS` and at least three builder signatures, writes `bitcoin.conf` (with uploads to other nodes capped at about 2 GB a day, since outbound traffic is billed) and `/etc/bho/census.env`, installs bho in `/opt/bho`, installs the services below, starts the node, keeps logs across reboots, stops automatic reboots after updates, and allows only SSH through the firewall. |
+| `estimate_cost.sh` | your computer or Cloud Shell | Estimates the cost per day of the sync and the scan phases, and of the whole run, from the public Azure retail prices of the region (list prices, before discounts and taxes), naming the meter behind every line. |
 | `disk_performance.sh` | your computer | Raises or lowers the IOPS and throughput of a Premium SSD v2 disk while it stays attached. |
 | `wait_for_node.sh` | the machine | Waits for the initial sync and `coinstatsindex`; the census service runs it first. |
 
 ```bash
 # On your computer, in the repository folder.
-RESOURCE_GROUP=bho-census LOCATION=westeurope SSH_SOURCE=203.0.113.7/32 \
+RESOURCE_GROUP=<group> VM_NAME=<name> LOCATION=<region> SSH_SOURCE=<your ip>/32 \
   bash scripts/azure/create_vm.sh
 rsync -a --exclude .git ./ azureuser@<ip>:bitcoin-hygiene-observatory/
 ssh azureuser@<ip>
 sudo bash bitcoin-hygiene-observatory/scripts/azure/setup_vm.sh
 ```
 
-Every setting has a default that `setup_vm.sh` and `create_vm.sh` list at the top; both can run again safely. Check that the blockchain still fits the node disk (`NODE_DISK_GB`) when you create the machine.
+The resource group, machine name, region, and SSH address have no defaults and come only from your environment, so nothing about your deployment lives in the repository; every other setting has a default listed at the top of each script, and both can run again safely. Check that the blockchain still fits the node disk (`NODE_DISK_GB`) when you create the machine.
 
 **Staying up after you log out.** Two systemd services keep the work going across logouts, crashes, and reboots:
 
@@ -238,7 +239,7 @@ Every setting has a default that `setup_vm.sh` and `create_vm.sh` list at the to
 `setup_vm.sh` starts the node and installs `bho-census` without starting it, so you can run the fixture tests and the pilot first (sections 3 and 4) with `bho-run`, which runs bho as the service user with the census settings. Then:
 
 1. Lower `dbcache` in `/etc/bitcoin/bitcoin.conf` to about 4000 and run `sudo systemctl restart bitcoind`, so memory goes to the census database.
-2. Raise the database disk, for example `RESOURCE_GROUP=bho-census bash scripts/azure/disk_performance.sh bho-census-db 20000 600`, and put your ntfy topic and any `BHO_SCAN_ARGS` from the pilot in `/etc/bho/census.env`.
+2. Raise the database disk, for example `RESOURCE_GROUP=<group> bash scripts/azure/disk_performance.sh <name>-db 20000 600`, and put your ntfy topic and any `BHO_SCAN_ARGS` from the pilot in `/etc/bho/census.env`.
 3. `sudo systemctl enable --now bho-census`, then log out.
 
 Follow it with `journalctl -u bho-census -f`, `bho-run status --db /data/bho/census.sqlite`, `node-cli getblockchaininfo`, and the notifications. An enabled service runs the pipeline again at every boot (the scan then only adds the new blocks), so run `sudo systemctl disable bho-census` once the bundle is out, and lower the disk performance again. Two things no service can handle: a machine deallocated from the portal (the services start again when it is started) and a full disk (bho stops cleanly and notifies you).

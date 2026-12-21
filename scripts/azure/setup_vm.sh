@@ -186,6 +186,8 @@ rpcworkqueue=64
 rpcbind=127.0.0.1
 rpcallowip=127.0.0.1
 rpccookieperms=group
+# Uploads to other nodes are billed as outbound traffic: about 2 GB a day at most.
+maxuploadtarget=2000
 EOF
   chown root:bitcoin "$BITCOIN_CONF"
   chmod 0640 "$BITCOIN_CONF"
