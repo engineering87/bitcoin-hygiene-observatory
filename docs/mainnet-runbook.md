@@ -165,7 +165,7 @@ To run the whole pipeline unattended, with a summary at the end and the name of 
 
 ```bash
 BHO_ENV_FILE=~/.config/bho/notify.env BHO_DB=/data/census.sqlite BHO_OUT=/data/results \
-BHO_WORKERS=4 BHO_WATCH_DISK=~/.bitcoin scripts/run_census.sh 2>&1 | tee -a census.log
+BHO_WORKERS=4 BHO_WATCH_DISK=~/.bitcoin bash scripts/run_census.sh 2>&1 | tee -a census.log
 ```
 
 Notifications report events; they cannot report a machine that stopped without a word (power loss, a deleted VM). Check the log or `bho status` if the daily progress message does not arrive.

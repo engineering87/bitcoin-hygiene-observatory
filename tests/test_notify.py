@@ -13,6 +13,22 @@ import test_census
 from bho import cli, notify
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def fake_bho(tmp_path: Path) -> str:
+    """An executable ``bho`` that runs tests/fake_bho.py with this interpreter.
+
+    A wrapper avoids depending on the executable bit of the test file, which
+    a checkout does not always keep, and on which ``python3`` is on PATH.
+    """
+    wrapper = tmp_path / "bho"
+    wrapper.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" "{ROOT / "tests" / "fake_bho.py"}" "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    return str(wrapper)
+
+
 TOPIC = "bho-test-topic-ZQ7x"
 
 
@@ -212,7 +228,7 @@ def test_notify_command(inbox, monkeypatch, capsys):
 def test_pipeline_script_runs_every_step_and_reports(inbox, tmp_path):
     env = {
         **os.environ,
-        "BHO": str(ROOT / "tests" / "fake_bho.py"),
+        "BHO": fake_bho(tmp_path),
         "BHO_DB": str(tmp_path / "census.sqlite"),
         "BHO_OUT": str(tmp_path / "out"),
         "BHO_WORKERS": "1",
@@ -243,7 +259,7 @@ def test_pipeline_script_runs_every_step_and_reports(inbox, tmp_path):
 def test_pipeline_script_names_the_failing_step(inbox, tmp_path):
     env = {
         **os.environ,
-        "BHO": str(ROOT / "tests" / "fake_bho.py"),
+        "BHO": fake_bho(tmp_path),
         "BHO_DB": str(tmp_path / "missing-dir" / "x" / "census.sqlite"),
         "BHO_OUT": str(tmp_path / "out"),
         "BHO_NOTIFY_URL": inbox.url,
