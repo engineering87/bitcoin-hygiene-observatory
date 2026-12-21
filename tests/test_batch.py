@@ -156,3 +156,23 @@ def test_default_cache_follows_memory(monkeypatch):
     for total, expected in ((None, 256), (512, 256), (16384, 4096), (262144, 32768)):
         monkeypatch.setattr(store_module, "physical_memory_mb", lambda t=total: t)
         assert default_scan_cache_mb() == expected
+
+
+@pytest.mark.parametrize("batch", [1, 500])
+def test_repeated_coinbase_txid_is_tracked_once(tmp_path, batch):
+    """Mainnet blocks 91842 and 91880 repeat the coinbase txids of 91812 and 91722
+    (BIP30). The UTXO set holds one coin per outpoint, so the census does too,
+    whether the first copy is still in the open batch or already on disk."""
+    from chainkit import FakeNode, coinbase, p2pk_script, pubkey, vout
+
+    repeated = coinbase("bip30", [vout(0, p2pk_script(pubkey(4242)), "50")])
+    node = FakeNode([[repeated], [coinbase("between", [])], [repeated]])
+    with Store(tmp_path / "b.sqlite", batch_blocks=batch) as store:
+        run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        rows = store.conn.execute(
+            "SELECT height, value_sats FROM outputs WHERE txid = ?",
+            (bytes.fromhex(repeated["txid"]),),
+        ).fetchall()
+        (tracked,) = store.conn.execute("SELECT COUNT(*) FROM outputs").fetchone()
+    assert rows == [(0, 50 * 100_000_000)]
+    assert tracked == 1

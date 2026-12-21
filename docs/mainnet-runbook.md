@@ -57,6 +57,16 @@ NETWORK=testnet4 HEIGHT=30000 WORK=/data/bho-testnet4 bash scripts/network_test.
 
 It must print `NETWORK TEST PASSED`. Delete the work directory afterwards.
 
+Once the mainnet node is synced, check the decoder on real mainnet blocks before the pilot. This captures five blocks from your node (the first payment between two people, a coinbase that repeats an earlier txid, the SegWit and Taproot activations, and a block with an inscription of almost 4 MB) and runs the fixture tests on them:
+
+```bash
+pip install '.[dev]'
+python scripts/capture_fixtures.py --rpc-cookie ~/.bitcoin/.cookie --max-tx 0
+python -m pytest tests/test_mainnet_fixtures.py
+```
+
+Every test must pass, none skipped except those whose block you did not capture. The files hold public chain data and stay on the machine unless you choose to commit them.
+
 ## 4. Pilot: the last year of blocks
 
 ```bash

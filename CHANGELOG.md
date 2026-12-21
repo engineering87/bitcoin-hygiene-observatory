@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `scripts/capture_fixtures.py` also captures block 91842 (a coinbase that repeats an earlier txid) and block 774628 (an inscription of almost 4 MB), and `--max-tx 0` keeps whole blocks. A new fixture test checks that tapscript signatures without a key match their shape counts and that shapes hold no script data. A unit test covers repeated coinbase txids, which the census tracks once whether the first copy is still in the open batch or on disk. The runbook runs the fixture tests on the mainnet node before the pilot.
 - Faster decoding: each worker keeps the answers of the last 2**18 checks that a key is a point on the curve, which took about half of the decoding time on testnet4 because the same key is checked when it is paid, when it is spent, and for its quality and exposure. On a synthetic block of 1,300 transactions with distinct keys decoding fell from 260 to 180 ms, and to 56 ms when the keys had been seen before. The answers are the same: tables and reports are identical on nine test chains.
 - `--batch-blocks` defaults to 500 instead of 100: on the synthetic database the write cost per block fell by 12 to 20%. Tables and reports are identical with batches of 1, 100, and 500 blocks and with forced early commits.
 - Tapscript signatures are tied to their key by running each script path spend over the stack it carried, so a check after a hash lock or a timelock, inside a branch, in a key plus `CHECKSIGADD` policy, or against a key pushed by the witness is attributed. Nothing is verified or hashed: the transaction is valid, so only which item each check consumed matters. When the run depends on a hash, a comparison, or an opcode that is not followed, the position rules apply as before. Keys that only a witness carried and that verified a signature now count as public. On the 100,000 block testnet4 run, 7.6% of all signatures (about 24% of tapscript signatures, nearly all in 2025) had no key.
@@ -60,6 +61,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- The memory cap of an open batch (`--output-cache-mb`) assumed 400 bytes per pending output; tracemalloc measures about 675, so it now counts 700 and stays within the cap.
 - The index from outputs to key ids, used only by reports, is built after the scan with the other report indexes instead of being updated for every output written.
 - `test_rows_identical_between_modes` compared the report cache, whose stored report carries its build time, so it failed whenever the two scans finished in different seconds. It now skips that table, as the batching tests already did.
 - The pipeline tests no longer depend on the executable bit of `tests/fake_bho.py`, which a checkout may not keep (macOS CI failed with "Permission denied"); they run it through a wrapper that uses the test interpreter. The runbook starts `scripts/run_census.sh` with `bash`, like the other scripts.

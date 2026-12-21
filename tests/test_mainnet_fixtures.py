@@ -56,6 +56,17 @@ def test_taproot_key_path_spends_are_signed(path):
                 assert any(s.input_type == "p2tr-key" for s in facts.signatures)
 
 
+@pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.name)
+def test_tapscript_signatures_without_a_key_are_counted_by_shape(path):
+    block = _load(path)
+    facts = extract_block(block)
+    missing = sum(1 for s in facts.signatures if s.input_type == "p2tr-script" and s.pubkey is None)
+    assert missing == sum(sigs for _, sigs in facts.script_shapes.values())
+    # Shapes never carry script data: only names, numbers, and push sizes.
+    for shape in facts.script_shapes:
+        assert all(len(token) < 20 for token in shape.split()), shape
+
+
 def test_first_person_to_person_transaction():
     path = next((p for p in FIXTURES if p.name == "block-170.json.gz"), None)
     if path is None:

@@ -67,8 +67,9 @@ FLAG_SHORT_NONCE = 512
 OUTPUT_INVALID_KEY = 1
 OUTPUT_TRIVIAL_KEY = 2
 OUTPUT_COINBASE = 4
-# Rough memory per output held by an open batch (Python objects included).
-PENDING_BYTES = 400
+# Memory per output held by an open batch, Python objects included: about 675
+# bytes measured with tracemalloc for outputs with distinct 32 byte keys.
+PENDING_BYTES = 700
 
 
 def physical_memory_mb() -> int | None:
