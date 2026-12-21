@@ -86,7 +86,7 @@ def _parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--batch-blocks",
         type=int,
-        default=100,
+        default=500,
         help="blocks per transaction; outputs created and spent within a batch never "
         "reach the disk, and a crash loses at most one batch (default %(default)s)",
     )

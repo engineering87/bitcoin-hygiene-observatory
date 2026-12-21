@@ -60,6 +60,14 @@ def multiply(k: int, point: Point = G) -> Point:
     return result
 
 
+# The same key is checked several times on its way through the chain (when it
+# is paid, when it is spent, for its quality and its exposure), and reused keys
+# come back block after block. The answer never changes, so each process keeps
+# the most recent ones: about 2**18 entries, a few tens of MB.
+X_CACHE_SIZE = 1 << 18
+
+
+@lru_cache(maxsize=X_CACHE_SIZE)
 def _is_x_on_curve(x: int) -> bool:
     if not 0 <= x < P:
         return False

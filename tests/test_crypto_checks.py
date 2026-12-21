@@ -60,6 +60,25 @@ def test_pubkey_validity():
     assert not curve.is_valid_pubkey(b"\x05" + bytes(32))
 
 
+def _uncached_x_on_curve(x: int) -> bool:
+    if not 0 <= x < curve.P:
+        return False
+    rhs = (pow(x, 3, curve.P) + 7) % curve.P
+    return rhs == 0 or pow(rhs, (curve.P - 1) // 2, curve.P) == 1
+
+
+def test_cached_validity_matches_the_formula():
+    xs = [int.from_bytes(xonly(k), "big") for k in range(1, 40)] + list(range(1, 200))
+    xs += [curve.P - 1, curve.P, curve.P + 5, -1]
+    expected = [_uncached_x_on_curve(x) for x in xs]
+    assert any(expected) and not all(expected)
+    curve._is_x_on_curve.cache_clear()
+    for _ in range(3):  # misses, then hits
+        assert [curve._is_x_on_curve(x) for x in xs] == expected
+    info = curve._is_x_on_curve.cache_info()
+    assert info.hits == 2 * len(xs) and info.maxsize == curve.X_CACHE_SIZE
+
+
 def _rows(t, height=1):
     facts = extract_transaction(t, height)
     return block_rows(height, "00" * 32, 1_700_000_000, facts)
