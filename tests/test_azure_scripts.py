@@ -1,0 +1,213 @@
+"""The Azure scripts: VM creation against a fake az, units, and the sync wait."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+AZURE = ROOT / "scripts" / "azure"
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="bash scripts")
+
+FAKE_AZ = """#!/usr/bin/env bash
+# Records every call; answers like a subscription with nothing created yet.
+echo "$*" >> "$AZ_LOG"
+case "$*" in
+  "account show"*) echo "test subscription" ;;
+  "vm list-skus"*"virtualMachines"*) printf '1\\n2\\n3\\n' ;;
+  "vm list-skus"*"disks"*) printf '%s\\n' $V2_ZONES ;;
+  "network nsg show"*|"disk show"*) exit 3 ;;
+  "vm show -d"*) echo 203.0.113.10 ;;
+  "vm show"*"--query"*) echo 0 ;;
+  "vm show"*) exit 3 ;;
+esac
+exit 0
+"""
+
+
+def fake_az(tmp_path, v2_zones="1 2 3"):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    az = bin_dir / "az"
+    az.write_text(FAKE_AZ)
+    az.chmod(0o755)
+    key = tmp_path / "id.pub"
+    key.write_text("ssh-ed25519 AAAATEST test\n")
+    log = tmp_path / "az.log"
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "AZ_LOG": str(log),
+        "V2_ZONES": v2_zones,
+        "RESOURCE_GROUP": "rg-test",
+        "LOCATION": "westeurope",
+        "SSH_SOURCE": "203.0.113.7/32",
+        "SSH_PUBLIC_KEY": str(key),
+    }
+    return env, log
+
+
+def run(script, env, *args):
+    return subprocess.run(
+        ["bash", str(AZURE / script), *args], env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
+def test_shell_scripts_pass_shellcheck():
+    scripts = [*sorted(AZURE.glob("*.sh")), ROOT / "scripts" / "run_census.sh"]
+    done = subprocess.run(["shellcheck", *map(str, scripts)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout
+
+
+def test_create_vm_builds_a_regular_zonal_machine_with_two_unshared_disks(tmp_path):
+    env, log = fake_az(tmp_path)
+    done = run("create_vm.sh", env)
+    assert done.returncode == 0, done.stderr
+    calls = log.read_text().splitlines()
+
+    def call(prefix):
+        return next(c for c in calls if c.startswith(prefix))
+
+    vm = call("vm create")
+    for part in (
+        "--zone 1",
+        "--priority Regular",
+        "--nsg bho-census-nsg",
+        "--size Standard_E8s_v5",
+    ):
+        assert part in vm
+    rule = call("network nsg rule create")
+    assert (
+        "--source-address-prefixes 203.0.113.7/32" in rule
+        and "--destination-port-ranges 22" in rule
+    )
+    disks = [c for c in calls if c.startswith("disk create")]
+    assert len(disks) == 2 and all("--sku PremiumV2_LRS" in d and "--zone 1" in d for d in disks)
+    assert "--size-gb 2048" in disks[1] and "--disk-iops-read-write 3000" in disks[1]
+    attaches = [c for c in calls if c.startswith("vm disk attach")]
+    assert ["--lun 0" in attaches[0], "--lun 1" in attaches[1]] == [True, True]
+    assert all("--caching None" in a for a in attaches)
+    assert any(c.startswith("vm auto-shutdown") and "--off" in c for c in calls)
+    assert "203.0.113.10" in done.stdout
+
+
+def test_create_vm_refuses_ssh_from_everywhere_and_missing_premium_v2(tmp_path):
+    env, log = fake_az(tmp_path)
+    done = run("create_vm.sh", {**env, "SSH_SOURCE": "0.0.0.0/0"})
+    assert done.returncode == 2 and "not the whole internet" in done.stderr
+    env, log = fake_az(tmp_path, v2_zones="2 3")
+    done = run("create_vm.sh", env)
+    assert done.returncode == 2 and "Premium SSD v2 is not offered" in done.stderr
+    assert not any(
+        line.startswith(("vm create", "disk create")) for line in log.read_text().splitlines()
+    )
+
+
+def test_dry_run_creates_nothing(tmp_path):
+    env, log = fake_az(tmp_path)
+    done = run("create_vm.sh", {**env, "DRY_RUN": "1"})
+    assert done.returncode == 0, done.stderr
+    assert "az vm create" in done.stdout
+    changes = (
+        "group create",
+        "network nsg create",
+        "network nsg rule create",
+        "vm create",
+        "disk create",
+        "vm disk attach",
+        "vm auto-shutdown",
+        "vm boot-diagnostics",
+    )
+    assert not [c for c in log.read_text().splitlines() if c.startswith(changes)]
+
+
+def test_rendered_units_have_no_placeholders(tmp_path):
+    done = subprocess.run(
+        ["bash", str(AZURE / "setup_vm.sh"), "--print-units", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "WORKERS": "6"},
+    )
+    assert done.returncode == 0, done.stderr
+    census = (tmp_path / "bho-census.service").read_text()
+    node = (tmp_path / "bitcoind.service").read_text()
+    env_file = (tmp_path / "census.env").read_text()
+    for text in (census, node, env_file):
+        assert "@" not in text
+    for directive in (
+        "KillSignal=SIGINT",
+        "SuccessExitStatus=130",
+        "RestartPreventExitStatus=3",
+        "Restart=on-failure",
+        "ExecStartPre=/bin/bash /opt/bho/src/scripts/azure/wait_for_node.sh",
+        "EnvironmentFile=/etc/bho/census.env",
+        "RequiresMountsFor=/data/bitcoin /data/bho",
+    ):
+        assert directive in census
+    assert "TimeoutStopSec=900" in node and "User=bitcoin" in node
+    assert "BHO_WORKERS=6" in env_file and "BHO_NOTIFY_URL=\n" in env_file
+    if shutil.which("systemd-analyze"):
+        check = subprocess.run(
+            ["systemd-analyze", "verify", "--man=no", str(tmp_path / "bho-census.service")],
+            capture_output=True,
+            text=True,
+        )
+        problems = [
+            line
+            for line in check.stderr.splitlines()
+            if line.strip() and "not executable" not in line and "bitcoind.service" not in line
+        ]
+        assert not problems, problems
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_wait_for_node_waits_for_the_sync_and_the_index(tmp_path):
+    state = tmp_path / "calls"
+    cli = tmp_path / "fake-cli"
+    # Two answers during the initial sync, one with the index behind, then ready.
+    cli.write_text(
+        "#!/usr/bin/env bash\n"
+        f'n=$(cat "{state}" 2>/dev/null || echo 0)\n'
+        'if [ "$1" = getblockchaininfo ]; then\n'
+        f'  n=$((n + 1)); echo "$n" > "{state}"\n'
+        '  if [ "$n" -le 2 ]; then ibd=true; else ibd=false; fi\n'
+        '  echo "{\\"blocks\\": $((n * 100)), \\"initialblockdownload\\": $ibd, '
+        '\\"verificationprogress\\": 0.5}"\n'
+        "else\n"
+        '  if [ "$n" -le 3 ]; then s=false; else s=true; fi\n'
+        '  echo "{\\"coinstatsindex\\": {\\"synced\\": $s, \\"best_block_height\\": 250}}"\n'
+        "fi\n"
+    )
+    cli.chmod(0o755)
+    env = {**os.environ, "BITCOIN_CLI": str(cli), "WAIT_INTERVAL": "0"}
+    done = run("wait_for_node.sh", env)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[0].startswith("initial sync: height 100")
+    assert "coinstatsindex at 250" in lines[2]
+    assert lines[-1] == "node synced at height 400, coinstatsindex ready"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_wait_for_node_stops_when_the_index_is_off(tmp_path):
+    cli = tmp_path / "fake-cli"
+    cli.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = getblockchaininfo ]; then\n'
+        '  echo "{\\"blocks\\": 7, \\"initialblockdownload\\": false, '
+        '\\"verificationprogress\\": 1}"\n'
+        "else echo '{}'; fi\n"
+    )
+    cli.chmod(0o755)
+    done = run("wait_for_node.sh", {**os.environ, "BITCOIN_CLI": str(cli), "WAIT_INTERVAL": "0"})
+    assert done.returncode == 2 and "coinstatsindex is not enabled" in done.stderr
+
+
+def test_disk_performance_checks_its_arguments(tmp_path):
+    env, _ = fake_az(tmp_path)
+    done = run("disk_performance.sh", env, "bho-census-db", "fast", "600")
+    assert done.returncode == 2 and "whole numbers" in done.stderr

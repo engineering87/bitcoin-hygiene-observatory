@@ -1,0 +1,42 @@
+# The census pipeline (scan, verify, report, export), written by setup_vm.sh.
+[Unit]
+Description=Bitcoin Hygiene Observatory census
+Documentation=https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/mainnet-runbook.md
+After=bitcoind.service network-online.target
+Wants=bitcoind.service
+RequiresMountsFor=@NODE_DIR@ @DB_DIR@
+# A failure that keeps coming back (a bug, a broken node) stops the retries
+# after five attempts in six hours instead of notifying every minute.
+StartLimitIntervalSec=6h
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=bho
+Group=bho
+EnvironmentFile=@ENV_FILE@
+Environment=PATH=@INSTALL_DIR@/venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=BHO=@INSTALL_DIR@/venv/bin/bho
+Environment="BITCOIN_CLI=/usr/local/bin/bitcoin-cli -datadir=@NODE_DIR@ -conf=@BITCOIN_CONF@"
+WorkingDirectory=@DB_DIR@
+# Waits for the initial sync and coinstatsindex, which can take days.
+ExecStartPre=/bin/bash @INSTALL_DIR@/src/scripts/azure/wait_for_node.sh
+ExecStart=/bin/bash @INSTALL_DIR@/src/scripts/run_census.sh
+TimeoutStartSec=infinity
+# SIGINT is Ctrl+C: bho commits every completed block, and a restart resumes.
+KillSignal=SIGINT
+TimeoutStopSec=900
+SuccessExitStatus=130
+Restart=on-failure
+RestartSec=60
+# Exit 3 means the disk is nearly full: retrying cannot help.
+RestartPreventExitStatus=3
+UMask=0027
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

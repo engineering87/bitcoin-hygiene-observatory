@@ -1,0 +1,32 @@
+# Bitcoin Core for the Bitcoin Hygiene Observatory, written by setup_vm.sh.
+[Unit]
+Description=Bitcoin Core node for the Bitcoin Hygiene Observatory
+Documentation=https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/mainnet-runbook.md
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=@NODE_DIR@
+
+[Service]
+Type=simple
+User=bitcoin
+Group=bitcoin
+ExecStart=/usr/local/bin/bitcoind -conf=@BITCOIN_CONF@ -datadir=@NODE_DIR@ -printtoconsole=0
+# Bitcoin Core flushes its state on SIGTERM; a large cache can take minutes.
+KillSignal=SIGTERM
+TimeoutStartSec=infinity
+TimeoutStopSec=900
+Restart=on-failure
+RestartSec=30
+LimitNOFILE=65536
+UMask=0027
+
+# Hardening that Bitcoin Core does not mind.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+ProtectHome=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

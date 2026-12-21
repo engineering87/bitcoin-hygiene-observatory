@@ -270,3 +270,36 @@ def test_pipeline_script_names_the_failing_step(inbox, tmp_path):
     assert done.returncode != 0
     assert "stopped at step 'scan'" in done.stderr
     assert inbox.titles()[-1] == "bho pipeline stopped"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash pipeline")
+def test_pipeline_treats_an_interrupted_step_as_a_stop_not_a_failure(inbox, tmp_path):
+    real = fake_bho(tmp_path)
+    calls = tmp_path / "calls.txt"
+    wrapper = tmp_path / "bho-interrupted"
+    # The scan behaves as bho does after Ctrl+C or SIGTERM: it saves and exits 130.
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" >> "{calls}"\n'
+        'if [ "$1" = scan ]; then exit 130; fi\n'
+        f'exec "{real}" "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    env = {
+        **os.environ,
+        "BHO": str(wrapper),
+        "BHO_DB": str(tmp_path / "census.sqlite"),
+        "BHO_OUT": str(tmp_path / "out"),
+        "BHO_NOTIFY_URL": inbox.url,
+        "BHO_SCAN_ARGS": "--sqlite-cache-mb 512 --batch-blocks 50",
+    }
+    done = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "run_census.sh")], env=env, capture_output=True, text=True
+    )
+    assert done.returncode == 130
+    assert "stopped by a signal during step 'scan'" in done.stderr
+    titles = inbox.titles()
+    assert titles[-1] == "bho pipeline stopped" and titles.count("bho pipeline stopped") == 1
+    scan_line = next(line for line in calls.read_text().splitlines() if line.startswith("scan"))
+    assert scan_line.endswith("--sqlite-cache-mb 512 --batch-blocks 50")
+    assert not any(line.startswith("verify") for line in calls.read_text().splitlines())

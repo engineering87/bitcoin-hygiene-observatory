@@ -122,6 +122,16 @@ docker compose run --rm bho scan --db /db/census.sqlite --workers 4
 
 The node image is built from the official Bitcoin Core release tarball, checked against its `SHA256SUMS`. Tagged releases also publish `ghcr.io/engineering87/bitcoin-hygiene-observatory` with a signed provenance attestation.
 
+### On an Azure virtual machine
+
+```bash
+RESOURCE_GROUP=bho-census LOCATION=westeurope SSH_SOURCE=203.0.113.7/32 \
+  bash scripts/azure/create_vm.sh                       # on your computer
+sudo bash scripts/azure/setup_vm.sh                     # on the machine
+```
+
+The first script creates the machine, its two data disks, and SSH access from your address only; the second installs a verified Bitcoin Core and bho as systemd services that keep running after you log out and come back after a reboot. The [runbook](docs/mainnet-runbook.md#12-containers-and-cloud-virtual-machines) walks through the whole run.
+
 ## What it measures
 
 | Rule | Severity | What it detects |

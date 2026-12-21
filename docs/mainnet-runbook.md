@@ -84,6 +84,8 @@ The pilot already answers the question of current practice: rates of high-S sign
 
 ## 5. Full history
 
+`tmux` keeps the scan going when you log out, but not across a reboot. On a server that runs for weeks, prefer the systemd services of section 12, which survive both and restart after a crash.
+
 ```bash
 export SQLITE_TMPDIR=/data/bho-tmp   # optional, defaults to the database folder
 tmux new -s bho
@@ -204,4 +206,39 @@ docker compose up -d bitcoind
 docker compose run --rm bho scan --db /db/census.sqlite --workers 4 --watch-disk /node
 ```
 
-On a cloud virtual machine, size it as in section 1: at least 4 vCPUs and 32 to 64 GB of RAM, and two separate SSD data disks, at least 1 TB for the node and 1.5 TB for the database; on Azure, a Premium SSD v2 database disk with raised IOPS for the duration of the scan (see "Speed" in section 1). Run the scan inside `tmux` or as a service so that a closed SSH session does not stop it, keep the RPC port closed in the network security rules, and take a disk snapshot of the database after the scan and after the first report, which builds the indexes.
+On a cloud virtual machine, size it as in section 1: at least 4 vCPUs and 32 to 64 GB of RAM, and two separate SSD data disks, at least 1 TB for the node and 1.5 TB for the database. Keep the RPC port closed in the network security rules, and take a disk snapshot of the database after the scan and after the first report, which builds the indexes.
+
+### Azure, step by step
+
+`scripts/azure/` sets up a census machine on Azure with nothing private in the repository:
+
+| Script | Runs on | Does |
+| --- | --- | --- |
+| `create_vm.sh` | your computer, with the Azure CLI | Checks that the size and Premium SSD v2 are offered in the zone, then creates the resource group, a network security group that admits SSH from your address range only, a regular (not Spot) zonal Ubuntu 24.04 machine (default `Standard_E8s_v5`, 8 vCPUs, 64 GB), and two Premium SSD v2 data disks (node on LUN 0, database on LUN 1, no host caching). It turns scheduled shutdown off. `DRY_RUN=1` prints the commands. |
+| `setup_vm.sh` | the machine, as root | Formats and mounts the data disks by UUID (only if empty), creates the `bitcoin` and `bho` users, installs Bitcoin Core after checking `SHA256SUMS` and at least three builder signatures, writes `bitcoin.conf` and `/etc/bho/census.env`, installs bho in `/opt/bho`, installs the services below, starts the node, keeps logs across reboots, stops automatic reboots after updates, and allows only SSH through the firewall. |
+| `disk_performance.sh` | your computer | Raises or lowers the IOPS and throughput of a Premium SSD v2 disk while it stays attached. |
+| `wait_for_node.sh` | the machine | Waits for the initial sync and `coinstatsindex`; the census service runs it first. |
+
+```bash
+# On your computer, in the repository folder.
+RESOURCE_GROUP=bho-census LOCATION=westeurope SSH_SOURCE=203.0.113.7/32 \
+  bash scripts/azure/create_vm.sh
+rsync -a --exclude .git ./ azureuser@<ip>:bitcoin-hygiene-observatory/
+ssh azureuser@<ip>
+sudo bash bitcoin-hygiene-observatory/scripts/azure/setup_vm.sh
+```
+
+Every setting has a default that `setup_vm.sh` and `create_vm.sh` list at the top; both can run again safely. Check that the blockchain still fits the node disk (`NODE_DISK_GB`) when you create the machine.
+
+**Staying up after you log out.** Two systemd services keep the work going across logouts, crashes, and reboots:
+
+- `bitcoind` starts at boot once the node disk is mounted, restarts after a crash, and gets up to 15 minutes to flush its state when it stops.
+- `bho-census` runs `scripts/run_census.sh` (scan, verify, report, export, with notifications) as the `bho` user with the settings in `/etc/bho/census.env`. It first waits for the node to finish its sync. Stopping it sends SIGINT, as Ctrl+C does, so bho commits every completed block (bho treats SIGTERM the same way, for `docker stop`); after a crash or a reboot it starts again and the scan resumes. It does not restart after a clean finish, after a stop for low disk space (exit 3, which needs you), or after five failures in six hours.
+
+`setup_vm.sh` starts the node and installs `bho-census` without starting it, so you can run the fixture tests and the pilot first (sections 3 and 4) with `bho-run`, which runs bho as the service user with the census settings. Then:
+
+1. Lower `dbcache` in `/etc/bitcoin/bitcoin.conf` to about 4000 and run `sudo systemctl restart bitcoind`, so memory goes to the census database.
+2. Raise the database disk, for example `RESOURCE_GROUP=bho-census bash scripts/azure/disk_performance.sh bho-census-db 20000 600`, and put your ntfy topic and any `BHO_SCAN_ARGS` from the pilot in `/etc/bho/census.env`.
+3. `sudo systemctl enable --now bho-census`, then log out.
+
+Follow it with `journalctl -u bho-census -f`, `bho-run status --db /data/bho/census.sqlite`, `node-cli getblockchaininfo`, and the notifications. An enabled service runs the pipeline again at every boot (the scan then only adds the new blocks), so run `sudo systemctl disable bho-census` once the bundle is out, and lower the disk performance again. Two things no service can handle: a machine deallocated from the portal (the services start again when it is started) and a full disk (bho stops cleanly and notifies you).

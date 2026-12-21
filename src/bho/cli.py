@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
+import threading
 from pathlib import Path
 
 from . import __version__, keyforms, notify
@@ -428,7 +430,25 @@ def _cmd_notify(args: argparse.Namespace) -> int:
     return 0 if delivered else 1
 
 
+def _stop_like_ctrl_c(signum: int, frame: object) -> None:
+    # Service managers (systemd, docker stop) ask a process to stop with
+    # SIGTERM. Treat it as Ctrl+C, so a scan commits every completed block
+    # and says it was interrupted instead of dying with an open batch.
+    raise KeyboardInterrupt
+
+
 def main(argv: list[str] | None = None) -> int:
+    # Only the main thread may install signal handlers (tests call main from others).
+    installed = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, _stop_like_ctrl_c) if installed else None
+    try:
+        return _main(argv)
+    finally:
+        if installed:
+            signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
+
+
+def _main(argv: list[str] | None) -> int:
     args = _parser().parse_args(argv)
     if args.command in ("scan", "verify", "report", "export", "notify"):
         try:
