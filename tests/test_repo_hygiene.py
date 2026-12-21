@@ -85,7 +85,7 @@ def texts():
 
 def test_no_data_files_or_credentials_are_in_the_tree():
     bad = [
-        str(p.relative_to(ROOT))
+        p.relative_to(ROOT).as_posix()
         for p in files()
         if p.name.endswith(FORBIDDEN_SUFFIXES) or FORBIDDEN_NAMES.search(p.name)
     ]
@@ -95,8 +95,9 @@ def test_no_data_files_or_credentials_are_in_the_tree():
 def test_no_secrets_topics_or_public_addresses_in_text_files():
     problems = []
     for path, text in texts():
-        name = str(path.relative_to(ROOT))
-        if name == "tests/test_repo_hygiene.py":
+        # as_posix: the same names on Windows, and this file holds the patterns themselves.
+        name = path.relative_to(ROOT).as_posix()
+        if path.resolve() == Path(__file__).resolve():
             continue
         problems += [f"{name}: secret {m.group(0)[:12]}" for m in SECRETS.finditer(text)]
         problems += [f"{name}: topic {m.group(0)}" for m in TOPIC.finditer(text)]
