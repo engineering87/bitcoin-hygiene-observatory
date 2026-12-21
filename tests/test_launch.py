@@ -60,7 +60,8 @@ def test_rows_identical_between_modes(tmp_path):
             return {
                 t: sorted(map(repr, conn.execute(f"SELECT * FROM {t}").fetchall()))
                 for t in tables
-                if t != "meta"
+                # The report cache stores when each report was built, not scanned data.
+                if t not in ("meta", "report_cache")
             }
 
     a, b = dump("a.sqlite"), dump("b.sqlite")
