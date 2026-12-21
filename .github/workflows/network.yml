@@ -103,3 +103,23 @@ jobs:
             ${{ env.WORK }}/node/${{ env.NETWORK }}/debug.log
           if-no-files-found: ignore
           retention-days: 30
+      # Optional: one push message when the job ends. The secret reaches this
+      # step only; without it the step does nothing.
+      - name: Notify
+        if: always()
+        env:
+          NTFY_URL: ${{ secrets.BHO_NOTIFY_URL }}
+          STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$NTFY_URL" ]; then exit 0; fi
+          priority=default
+          if [ "$STATUS" != "success" ]; then priority=high; fi
+          # No -L: a redirect would turn the POST into a GET that publishes nothing.
+          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' \
+            -H "Title: bho network test: $STATUS" -H "Priority: $priority" -H "Click: $RUN_URL" \
+            -d "$NETWORK to height $HEIGHT finished with status $STATUS" "$NTFY_URL") || code=000
+          case "$code" in
+            2??) echo "notification sent" ;;
+            *) echo "notification not delivered (HTTP $code)" ;;
+          esac

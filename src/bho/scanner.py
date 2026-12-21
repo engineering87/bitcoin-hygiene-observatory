@@ -220,14 +220,28 @@ def run_scan(
     guard.check()
     store.drop_indexes()
     tracker = _Progress(plan, progress_every, report, store.path, guard)
-    heights = range(plan.start, plan.stop + 1)
+    try:
+        _scan(node, store, plan, tracker, workers)
+    except BaseException:
+        # Keep every block completed before the stop. A block interrupted
+        # halfway was already rolled back with its batch by write_block.
+        try:
+            store.flush()
+        except Exception:
+            store.rollback_batch()
+        raise
+    store.flush()
+    return tracker.written
 
+
+def _scan(node: NodeApi, store: Store, plan: ScanPlan, tracker: _Progress, workers: int) -> None:
+    heights = range(plan.start, plan.stop + 1)
     if workers <= 1:
         for height in heights:
             rows = fetch_rows(node, height)
             store.write_block(rows)
             tracker.tick(rows)
-        return tracker.written
+        return
 
     window = workers * 4
     # "spawn" behaves the same on Linux, macOS, and Windows and avoids
@@ -257,7 +271,6 @@ def run_scan(
         except BaseException:
             _stop_workers(pool, pending)
             raise
-    return tracker.written
 
 
 def _stop_workers(pool: ProcessPoolExecutor, pending: dict[int, Future[BlockRows]]) -> None:

@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, keyforms
+from . import __version__, keyforms, notify
 from .diff import compare, render_diff
 from .extract import MissingPrevoutError
 from .report import build_report, export_bundle, render_csv, render_markdown, resolve_locators
@@ -16,7 +16,7 @@ from .rpc import RpcClient, RpcError, credentials_from_env, read_cookie
 from .rules import CATALOG
 from .scanner import GB, DiskSpaceLow, ScanError, plan_scan, run_scan
 from .site import build_site
-from .store import Store
+from .store import Store, default_scan_cache_mb
 from .verify import run_checks
 
 DEFAULT_COOKIE = "~/.bitcoin/.cookie"
@@ -40,6 +40,16 @@ def _add_rpc_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_notify_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--notify",
+        metavar="URL",
+        help="ntfy topic URL for push notifications (default: BHO_NOTIFY_URL, preferred "
+        "because a command line shows up in the process list and shell history; an "
+        "access token, if needed, goes in BHO_NOTIFY_TOKEN)",
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="bho",
@@ -60,7 +70,33 @@ def _parser() -> argparse.ArgumentParser:
         default=_default_workers(),
         help="processes that fetch and decode blocks in parallel (default: %(default)s)",
     )
-    scan.add_argument("--sqlite-cache-mb", type=int, default=256)
+    scan.add_argument(
+        "--sqlite-cache-mb",
+        type=int,
+        default=default_scan_cache_mb(),
+        help="SQLite page cache (default: a quarter of memory, 256 MB to 32 GB; here %(default)s)",
+    )
+    scan.add_argument(
+        "--sqlite-mmap-mb",
+        type=int,
+        default=0,
+        help="memory-map this much of the database (default 0: off); helps when the "
+        "machine has memory to spare",
+    )
+    scan.add_argument(
+        "--batch-blocks",
+        type=int,
+        default=100,
+        help="blocks per transaction; outputs created and spent within a batch never "
+        "reach the disk, and a crash loses at most one batch (default %(default)s)",
+    )
+    scan.add_argument(
+        "--output-cache-mb",
+        type=int,
+        default=1024,
+        help="memory for outputs held by the open batch; the batch commits early when "
+        "full (default %(default)s)",
+    )
     scan.add_argument("--progress-every", type=int, default=500)
     scan.add_argument(
         "--min-free-gb",
@@ -75,9 +111,17 @@ def _parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="also watch the disk of PATH, such as the node data folder (repeatable)",
     )
+    _add_notify_option(scan)
+    scan.add_argument(
+        "--notify-every-hours",
+        type=float,
+        default=24.0,
+        help="also send the latest progress line this often (default 24; 0 disables)",
+    )
 
     rep = sub.add_parser("report", help="evaluate rules and write a report")
     rep.add_argument("--db", required=True)
+    _add_notify_option(rep)
     rep.add_argument(
         "--format",
         choices=("json", "markdown", "csv"),
@@ -98,6 +142,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     rep.add_argument("--max-evidence", type=int, default=25)
     rep.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="rebuild the report even if one was built for the same data and options",
+    )
+    rep.add_argument(
         "--resolve-txids",
         action="store_true",
         help="with full evidence, ask the node to turn locators into txid:vin",
@@ -110,6 +159,7 @@ def _parser() -> argparse.ArgumentParser:
         "export",
         help="write a publishable results bundle (redacted evidence only)",
     )
+    _add_notify_option(exp)
     exp.add_argument("--db", required=True)
     exp.add_argument("--out", required=True, help="new or empty output folder")
     exp.add_argument(
@@ -123,6 +173,7 @@ def _parser() -> argparse.ArgumentParser:
 
     ver = sub.add_parser("verify", help="cross-check the census against the node")
     ver.add_argument("--db", required=True)
+    _add_notify_option(ver)
     _add_rpc_options(ver)
     ver.add_argument("--json", action="store_true", help="print the checks as JSON")
 
@@ -137,6 +188,13 @@ def _parser() -> argparse.ArgumentParser:
     site.add_argument("--out", required=True, help="output folder for the site")
 
     sub.add_parser("rules", help="list the rule catalog")
+
+    note = sub.add_parser("notify", help="send one notification (for scripts and tests)")
+    note.add_argument("message")
+    note.add_argument("--title", default="bho")
+    note.add_argument("--priority", choices=notify.PRIORITIES, default="default")
+    note.add_argument("--tags", default="", help="comma separated ntfy tags or emoji names")
+    _add_notify_option(note)
 
     st = sub.add_parser("status", help="show database coverage")
     st.add_argument("--db", required=True)
@@ -153,7 +211,13 @@ def _node(args: argparse.Namespace) -> RpcClient:
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     node = _node(args)
-    with Store(args.db, cache_mb=args.sqlite_cache_mb) as store:
+    with Store(
+        args.db,
+        cache_mb=args.sqlite_cache_mb,
+        mmap_mb=args.sqlite_mmap_mb,
+        batch_blocks=args.batch_blocks,
+        output_cache_mb=args.output_cache_mb,
+    ) as store:
         plan = plan_scan(node, store, args.start, args.stop, args.min_confirmations)
         if plan.start > plan.stop:
             print(f"nothing to scan: next height {plan.start}, safe tip {plan.stop}")
@@ -164,6 +228,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             file=sys.stderr,
             flush=True,
         )
+        notifier = args.notifier
+        notifier.send(
+            "bho scan started",
+            f"{plan.chain} heights {plan.start} to {plan.stop}, {args.workers} worker(s)",
+            "low",
+            "arrow_forward",
+        )
+        heartbeat = notify.Heartbeat(notifier, "bho scan progress", args.notify_every_hours)
+
+        def progress(line: str) -> None:
+            print(line, file=sys.stderr, flush=True)
+            heartbeat(line)
+
         if not keyforms.fast():
             print(
                 "warning: OpenSSL has no RIPEMD-160 here; using the pure Python fallback, "
@@ -176,6 +253,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 node,
                 store,
                 plan,
+                progress=progress,
                 progress_every=args.progress_every,
                 workers=args.workers,
                 min_free_bytes=int(args.min_free_gb * GB),
@@ -183,8 +261,18 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             )
         except DiskSpaceLow as exc:
             print(str(exc), file=sys.stderr)
+            notifier.send(
+                "bho scan stopped: disk space low", notify.scrub(str(exc)), "high", "warning"
+            )
             return 3
     print(f"done: {written} blocks written to {args.db}")
+    notifier.send(
+        "bho scan finished",
+        f"{plan.chain}: {written:,} blocks written, heights {plan.start} to {plan.stop}. "
+        "Next: bho verify, then bho report.",
+        "default",
+        "white_check_mark",
+    )
     return 0
 
 
@@ -213,7 +301,12 @@ def _cmd_report(args: argparse.Namespace) -> int:
                 file=sys.stderr,
                 flush=True,
             )
-        report = build_report(store, evidence=args.evidence, max_evidence=args.max_evidence)
+        report = build_report(
+            store,
+            evidence=args.evidence,
+            max_evidence=args.max_evidence,
+            cache=not args.no_cache,
+        )
     if args.resolve_txids:
         resolve_locators(report, _node(args))
     if args.format == "json":
@@ -224,6 +317,13 @@ def _cmd_report(args: argparse.Namespace) -> int:
         text = render_markdown(report)
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
+        args.notifier.send(
+            "bho report written",
+            f"{args.format} report for heights {report['coverage']['from_height']} to "
+            f"{report['coverage']['to_height']}: {Path(args.output).name}",
+            "default",
+            "page_facing_up",
+        )
     else:
         sys.stdout.write(text)
     return 0
@@ -241,6 +341,13 @@ def _cmd_export(args: argparse.Namespace) -> int:
         f"bundle written to {args.out}: heights {cov['from_height']} to {cov['to_height']}, "
         f"{len(manifest['files'])} files, verify with: sha256sum -c SHA256SUMS"
     )
+    args.notifier.send(
+        "bho export finished",
+        f"bundle {Path(args.out).name}: heights {cov['from_height']} to {cov['to_height']}, "
+        f"{len(manifest['files'])} files",
+        "default",
+        "package",
+    )
     return 0
 
 
@@ -254,6 +361,16 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         for c in result["checks"]:
             print(f"[{c['status'].upper():4}] {c['check']}: {c['detail']}")
         print(f"overall: {result['status']}")
+    failed = [c["check"] for c in result["checks"] if c["status"] == "fail"]
+    if failed:
+        args.notifier.send("bho verify failed", "failed: " + ", ".join(failed), "high", "x")
+    else:
+        args.notifier.send(
+            "bho verify passed",
+            f"{sum(c['status'] == 'pass' for c in result['checks'])} checks passed",
+            "default",
+            "white_check_mark",
+        )
     return 0 if result["status"] == "pass" else 1
 
 
@@ -301,8 +418,24 @@ def _cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_notify(args: argparse.Namespace) -> int:
+    if not args.notifier.enabled:
+        print(f"error: no notification URL; set {notify.ENV_URL} or pass --notify", file=sys.stderr)
+        return 2
+    delivered = args.notifier.send(args.title, args.message, args.priority, args.tags)
+    return 0 if delivered else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command in ("scan", "verify", "report", "export", "notify"):
+        try:
+            args.notifier = notify.from_env(args.notify)
+        except notify.NotifyConfigError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    else:
+        args.notifier = notify.Silent()
     handlers = {
         "scan": _cmd_scan,
         "report": _cmd_report,
@@ -312,11 +445,13 @@ def main(argv: list[str] | None = None) -> int:
         "site": _cmd_site,
         "rules": _cmd_rules,
         "status": _cmd_status,
+        "notify": _cmd_notify,
     }
     try:
         return handlers[args.command](args)
     except KeyboardInterrupt:
         print("interrupted; completed blocks are saved, run scan again to resume", file=sys.stderr)
+        args.notifier.send(f"bho {args.command} interrupted", "stopped by the operator", "low")
         return 130
     except (
         RpcError,
@@ -326,4 +461,13 @@ def main(argv: list[str] | None = None) -> int:
         RuntimeError,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        args.notifier.send(f"bho {args.command} failed", _brief(exc), "high", "x")
         return 2
+    except Exception as exc:
+        # A bug: notify, then let the traceback through for the log.
+        args.notifier.send(f"bho {args.command} crashed", _brief(exc), "urgent", "rotating_light")
+        raise
+
+
+def _brief(exc: BaseException) -> str:
+    return notify.scrub(f"{type(exc).__name__}: {exc}")

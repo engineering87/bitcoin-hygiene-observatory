@@ -9,6 +9,9 @@ dist/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+# Private settings such as the notification topic.
+.env
+*.env
 # Ad hoc reports written in the project root. Published bundles under
 # results/ and the docs must stay tracked.
 /report*.json

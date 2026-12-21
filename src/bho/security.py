@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from . import sigpass
 from .rules import NonceClasses
 from .store import KEY_HASH_CLASSES, SCRIPT_HASH_CLASSES
 
@@ -113,14 +114,15 @@ def _load_compromised(conn: sqlite3.Connection, nonces: NonceClasses) -> dict[st
         "JOIN signatures s ON s.nonce = c.nonce WHERE s.key_id IS NOT NULL "
         "GROUP BY s.nonce, s.key_id HAVING COUNT(DISTINCT s.s_tag) >= 2"
     )
+    rare = sigpass.ensure(conn)
     conn.execute(
         "INSERT OR IGNORE INTO compromised_keys (key_id, source) "
-        "SELECT DISTINCT key_id, 'known_nonce' FROM signatures "
+        f"SELECT DISTINCT key_id, 'known_nonce' FROM {rare} "
         "WHERE (flags & 64) != 0 AND key_id IS NOT NULL"
     )
     conn.execute(
         "INSERT OR IGNORE INTO compromised_keys (key_id, source) "
-        "SELECT DISTINCT key_id, 'trivial_key' FROM signatures "
+        f"SELECT DISTINCT key_id, 'trivial_key' FROM {rare} "
         "WHERE (flags & 128) != 0 AND key_id IS NOT NULL"
     )
     return {
@@ -136,26 +138,31 @@ def _at_risk(conn: sqlite3.Connection, sources: tuple[str, ...]) -> dict[str, An
     marks = ", ".join("?" for _ in sources)
     key_hash = ", ".join(f"'{c}'" for c in KEY_HASH_CLASSES)
     script_hash = ", ".join(f"'{c}'" for c in SCRIPT_HASH_CLASSES)
-    keys = f"SELECT key_id FROM compromised_keys WHERE source IN ({marks})"
     trivial_outputs = (
         "UNION SELECT txid, n FROM outputs WHERE (flags & 2) != 0 "
         if "trivial_key" in sources
         else ""
     )
+    # CROSS JOIN fixes the join order: from the compromised keys (few) to the
+    # outputs (many) through indexes, never a scan of the outputs.
+    keys = (
+        "SELECT DISTINCT key_id FROM compromised_keys "
+        f"WHERE source IN ({marks}) AND key_id IS NOT NULL"
+    )
     rows = conn.execute(
-        "WITH hits (txid, n) AS ("
-        f" SELECT txid, n FROM outputs WHERE key_id IS NOT NULL AND key_id IN ({keys})"
-        f" UNION SELECT o.txid, o.n FROM revealed_key_hashes r"
-        f" JOIN outputs o ON o.key = r.key_hash AND o.cls IN ({key_hash})"
-        f" WHERE r.key_id IN ({keys})"
-        f" UNION SELECT o.txid, o.n FROM revealed_script_hashes r"
-        f" JOIN outputs o ON o.key = r.script_hash AND o.cls IN ({script_hash})"
-        f" WHERE r.key_id IN ({keys}) "
+        f"WITH k (key_id) AS ({keys}), hits (txid, n) AS ("
+        " SELECT o.txid, o.n FROM k CROSS JOIN outputs o ON o.key_id = k.key_id"
+        " UNION SELECT o.txid, o.n FROM k CROSS JOIN revealed_key_hashes r"
+        " ON r.key_id = k.key_id CROSS JOIN outputs o"
+        f" ON o.key = r.key_hash AND o.cls IN ({key_hash})"
+        " UNION SELECT o.txid, o.n FROM k CROSS JOIN revealed_script_hashes r"
+        " ON r.key_id = k.key_id CROSS JOIN outputs o"
+        f" ON o.key = r.script_hash AND o.cls IN ({script_hash}) "
         f"{trivial_outputs}"
         ") SELECT o.cls, COUNT(*), COALESCE(SUM(o.value_sats), 0) FROM hits h "
-        "JOIN outputs o ON o.txid = h.txid AND o.n = h.n "
+        "CROSS JOIN outputs o ON o.txid = h.txid AND o.n = h.n "
         "WHERE (o.flags & 1) = 0 GROUP BY o.cls ORDER BY o.cls",
-        (*sources, *sources, *sources),
+        sources,
     ).fetchall()
     by_class = {cls: {"outputs": int(n), "value_sats": int(v)} for cls, n, v in rows}
     distinct_keys = conn.execute(

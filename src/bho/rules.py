@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import curve
+from . import curve, sigpass
 from .store import nonce_id
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -266,11 +266,15 @@ def group_id(nonce: bytes) -> str:
 
 
 def _locators(
-    conn: sqlite3.Connection, where: str, params: tuple[Any, ...], limit: int
+    conn: sqlite3.Connection,
+    where: str,
+    params: tuple[Any, ...],
+    limit: int,
+    table: str = "signatures",
 ) -> list[str]:
     """Input locators ``height:tx_index:vin``, resolvable with --resolve-txids."""
     rows = conn.execute(
-        f"SELECT DISTINCT height, tx_index, vin FROM signatures WHERE {where} "
+        f"SELECT DISTINCT height, tx_index, vin FROM {table} WHERE {where} "
         "ORDER BY height, tx_index, vin LIMIT ?",
         (*params, limit),
     ).fetchall()
@@ -317,12 +321,14 @@ def _group_items(
 def _count_rule(
     conn: sqlite3.Connection, where: str, evidence: str, max_evidence: int
 ) -> dict[str, Any]:
+    """Count a rare flag from the rare signature table."""
+    table = sigpass.ensure(conn)
     count, low, high = conn.execute(
-        f"SELECT COUNT(*), MIN(height), MAX(height) FROM signatures WHERE {where}"
+        f"SELECT COUNT(*), MIN(height), MAX(height) FROM {table} WHERE {where}"
     ).fetchone()
     by_type = dict(
         conn.execute(
-            "SELECT t.name, COUNT(*) FROM signatures s JOIN input_types t "
+            f"SELECT t.name, COUNT(*) FROM {table} s JOIN input_types t "
             f"ON t.code = s.input_type WHERE {where} GROUP BY t.name ORDER BY t.name"
         ).fetchall()
     )
@@ -333,7 +339,7 @@ def _count_rule(
         "by_input_type": by_type,
     }
     if evidence == "full" and count:
-        result["sample_inputs"] = _locators(conn, where, (), max_evidence)
+        result["sample_inputs"] = _locators(conn, where, (), max_evidence, table)
     return result
 
 
@@ -526,14 +532,15 @@ def classify_nonces(conn: sqlite3.Connection) -> NonceClasses:
     return NonceClasses(groups, critical, cross_key, unattributed)
 
 
+# Rules that count signatures with a rare flag; they read sigpass.RARE_TABLE.
 COUNT_RULES = (
-    ("KH-SIG-001", "(flags & 1) != 0"),
     ("KH-SIG-002", "scheme = 0 AND (flags & 2) != 0"),
     ("KH-SIG-003", "(CASE WHEN scheme = 0 THEN sighash & 31 ELSE sighash & 3 END) = 2"),
     ("KH-SIG-004", "(flags & 8) != 0"),
     ("KH-SIG-006", "(flags & 256) != 0"),
     ("KH-NR-005", "(flags & 512) != 0"),
 )
+HIGH_S = "(flags & 1) != 0"
 
 
 def evaluate(
@@ -572,9 +579,15 @@ def evaluate(
         " SELECT COUNT(*) AS c FROM repeated_nonces r JOIN signatures s ON s.nonce = r.nonce"
         " GROUP BY s.nonce, s.s_tag HAVING COUNT(*) >= 2)"
     ).fetchone()
-    uncompressed = conn.execute(
-        "SELECT COUNT(*), COUNT(DISTINCT key_id) FROM signatures WHERE (flags & 16) != 0"
-    ).fetchone()
+    common = sigpass.common_counts(conn)
+    uncompressed = (
+        common["uncompressed"]["signatures"],
+        conn.execute(
+            "SELECT COUNT(DISTINCT key_id) FROM signatures WHERE (flags & 16) != 0"
+        ).fetchone()[0]
+        if common["uncompressed"]["signatures"]
+        else 0,
+    )
     reused = usage["reused_keys"]
 
     def wrap(rule_id: str, result: dict[str, Any], findings: int) -> dict[str, Any]:
@@ -603,6 +616,11 @@ def evaluate(
     known = _known_nonce(conn, evidence, max_evidence)
     known["compromised"] = held("known_nonce")
     results["KH-NR-004"] = wrap("KH-NR-004", known, known["signatures"])
+    high_s = dict(common["high_s"])
+    if evidence == "full" and high_s["signatures"]:
+        # Served by the height index and stops after max_evidence rows.
+        high_s["sample_inputs"] = _locators(conn, HIGH_S, (), max_evidence)
+    results["KH-SIG-001"] = wrap("KH-SIG-001", high_s, high_s["signatures"])
     for rule_id, where in COUNT_RULES:
         result = _count_rule(conn, where, evidence, max_evidence)
         results[rule_id] = wrap(rule_id, result, result["signatures"])
@@ -678,10 +696,11 @@ def _known_labels() -> dict[bytes, str]:
 def _known_nonce(conn: sqlite3.Connection, evidence: str, max_evidence: int) -> dict[str, Any]:
     """KH-NR-004: signatures whose nonce is x(kG) for a publicly known k."""
     labels = _known_labels()
+    table = sigpass.ensure(conn)
     groups = []
     for nonce, count, keys, low, high in conn.execute(
         "SELECT nonce, COUNT(*), COUNT(DISTINCT key_id), MIN(height), MAX(height) "
-        "FROM signatures WHERE (flags & 64) != 0 GROUP BY nonce"
+        f"FROM {table} WHERE (flags & 64) != 0 GROUP BY nonce"
     ).fetchall():
         item: dict[str, Any] = {
             "nonce": labels.get(bytes(nonce), "unknown"),
@@ -697,7 +716,7 @@ def _known_nonce(conn: sqlite3.Connection, evidence: str, max_evidence: int) -> 
     return {
         "signatures": sum(g["signatures"] for g in groups),
         "distinct_keys": conn.execute(
-            "SELECT COUNT(DISTINCT key_id) FROM signatures WHERE (flags & 64) != 0"
+            f"SELECT COUNT(DISTINCT key_id) FROM {table} WHERE (flags & 64) != 0"
         ).fetchone()[0],
         "by_nonce": groups,
     }
@@ -706,7 +725,8 @@ def _known_nonce(conn: sqlite3.Connection, evidence: str, max_evidence: int) -> 
 def _trivial_keys(conn: sqlite3.Connection, held: dict[str, Any]) -> dict[str, Any]:
     """KH-KEY-003: signing keys and unspent outputs with trivially small private keys."""
     signatures, keys = conn.execute(
-        "SELECT COUNT(*), COUNT(DISTINCT key_id) FROM signatures WHERE (flags & 128) != 0"
+        f"SELECT COUNT(*), COUNT(DISTINCT key_id) FROM {sigpass.ensure(conn)} "
+        "WHERE (flags & 128) != 0"
     ).fetchone()
     return {
         "signatures": signatures,

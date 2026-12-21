@@ -7,9 +7,17 @@ This runbook takes a run from an empty machine to a full history report. Through
 | Resource | Recommendation | Reason |
 | --- | --- | --- |
 | Node disk | SSD with at least 1 TB free | Unpruned Bitcoin Core with full block and undo data |
-| Database disk | SSD with at least 1 TB free, preferably a separate disk | Census database plus temporary files for index builds (estimate) |
+| Database disk | SSD with at least 1 TB free, a separate disk, and as many random reads per second as you can get | The scan is bound by random lookups in the outputs table once the database outgrows memory (see "Speed" below) |
 | CPU | 4 cores or more | Block decoding runs in parallel worker processes |
-| RAM | 16 GB | Node cache plus workers holding decoded blocks |
+| RAM | 32 to 64 GB | A quarter goes to the SQLite cache by default; the rest serves the node, the workers, the batch of outputs in memory, and the operating system cache |
+
+### Speed
+
+Measured on the code: decoding a full block takes about 0.2 s of one core and runs in parallel, while writing it costs from 1 ms on an empty database to hundreds of ms on a large one. Almost all of that is random access to the outputs table, one lookup for every input. On testnet4 the rate stayed near 6 blocks per second whether blocks carried 167 or 1,300 signatures each, which is the signature of that bottleneck. Three things shorten it:
+
+- **Batches.** `bho scan` writes `--batch-blocks` blocks (default 100) in one transaction and keeps the outputs they create in memory, so an output created and spent within a batch never reaches the disk, and survivors are written in key order. On a synthetic database of 4 million outputs this cut the cost per block from 334 ms to 127 ms when 40% of spends hit recent outputs, and from 729 ms to 147 ms at 20%. A crash or Ctrl+C loses at most the open batch, which the next scan writes again; a stop between blocks (Ctrl+C, low disk) commits every completed block first. `--output-cache-mb` (default 1024) caps the memory of a batch.
+- **Memory.** The SQLite cache defaults to a quarter of the machine's memory (between 256 MB and 32 GB; `--sqlite-cache-mb`). With batches and a 3 GB cache the same test ran at 92 ms per block. `--sqlite-mmap-mb` also maps the database file into memory when there is memory to spare.
+- **Disk.** Every lookup that misses memory is one disk read. On Azure, a Premium SSD P30 is fixed at 5,000 IOPS; a Premium SSD v2 disk can be provisioned up to 80,000 IOPS and changed while attached, so raise it for the weeks of the scan and lower it afterwards. Keep the database and the node on separate disks.
 
 ## 2. Bitcoin Core
 
@@ -69,10 +77,11 @@ The pilot already answers the question of current practice: rates of high-S sign
 export SQLITE_TMPDIR=/data/bho-tmp   # optional, defaults to the database folder
 tmux new -s bho
 bho scan --db /data/census.sqlite --workers 4 --watch-disk ~/.bitcoin 2>&1 | tee -a scan.log
+# On a 64 GB machine, for example: --sqlite-cache-mb 24000 --sqlite-mmap-mb 16000
 ```
 
 - The scan starts at genesis on a new database and stops six blocks below the tip.
-- Ctrl+C, a crash, or a reboot loses at most the block in progress. Run the same command again to resume.
+- Ctrl+C or a low disk stop commits every completed block; a crash or a reboot loses at most the open batch (`--batch-blocks`, 100 by default). Run the same command again to resume.
 - Node restarts and timeouts are retried automatically with backoff (up to about 8 minutes per call).
 - Measured on testnet4 (heights 0 to 100000, 29.4 million signatures, 4 workers on a 4 vCPU GitHub runner): about 2,000 signatures per second once blocks are full, and a database of 4.74 GB before the report builds its indexes, about 160 bytes per signature including the unspent output and key hash tables.
 - Projected for mainnet from that rate: with 2.5 to 3.5 billion signatures, two to three weeks with four workers, and roughly 400 to 600 GB before indexes, more with them. These are projections from a test network; the pilot gives the real numbers for your machine. More vCPUs and workers shorten the scan if the node keeps up with the requests.
@@ -97,6 +106,8 @@ bho report --db /data/census.sqlite --format csv --output yearly.csv
 ```
 
 The first report after a scan builds the indexes, which takes hours on a full chain and needs temporary space in `SQLITE_TMPDIR`. Later reports reuse them. A new scan drops the indexes again, so finish scanning before reporting.
+
+Building a report reads the signatures table about six times (rare signatures copied once into a temporary table, one aggregate pass for frequent flags, the per-block series, key usage, nonce groups, and uncompressed keys), so on a full chain one build takes hours, like the indexes. The result is kept in the database until the next block is written: the other formats and `bho export` reuse it within seconds, as long as the evidence mode and `--max-evidence` match. `--no-cache` forces a rebuild. On testnet4 at 100,000 blocks the earlier design read the table about twenty times per report and six reports did not finish within the six hour limit of the network test.
 
 ## 8. Publishing
 
@@ -124,7 +135,44 @@ Run `bho scan` again on the same database at any time; it continues from the las
 
 A tool release that changes the database schema (the version is shown by `bho status` and recorded in every manifest) refuses older databases with an error that names both versions. Start a new database and scan again from genesis; the report schema version tells readers which statistics a bundle contains.
 
-## 11. Containers and cloud virtual machines
+## 11. Notifications
+
+A full scan runs for weeks, so `bho` can push a short message to your phone through [ntfy](https://ntfy.sh) when something happens: scan started, a daily progress line, scan finished, disk space low, `verify` passed or failed, report written, export finished, a command failed or crashed. Messages carry progress and aggregate counts only, never findings, keys, or transaction ids.
+
+Nothing about the topic lives in the repository. Configure it in the environment of the machine:
+
+```bash
+# Once: a long random topic name, because on the public server the name is the password.
+python3 -c "import secrets; print('https://ntfy.sh/bho-' + secrets.token_urlsafe(24))"
+
+# Keep it in a private file outside the repository.
+mkdir -p ~/.config/bho && install -m 600 /dev/null ~/.config/bho/notify.env
+echo 'export BHO_NOTIFY_URL=https://ntfy.sh/bho-<the generated name>' >> ~/.config/bho/notify.env
+# Only for a self-hosted server or a reserved topic with access control:
+echo 'export BHO_NOTIFY_TOKEN=tk_<token>' >> ~/.config/bho/notify.env
+```
+
+Install the ntfy app on the phone and subscribe to the same topic, then test the whole path:
+
+```bash
+source ~/.config/bho/notify.env
+bho notify "test from the census machine"
+```
+
+`bho scan`, `verify`, `report`, `export`, and `notify` read `BHO_NOTIFY_URL` (or `--notify URL`); with neither set they send nothing. `bho scan --notify-every-hours 24` sets how often the latest progress line is forwarded (0 turns it off). A notification that cannot be delivered prints one warning and never stops the work; the URL is never printed, and error messages lose credentials and transaction ids before they are sent. Redirects are not followed, because a redirected POST publishes nothing: use the final `https` URL of the topic.
+
+To run the whole pipeline unattended, with a summary at the end and the name of the step where it stopped if something fails:
+
+```bash
+BHO_ENV_FILE=~/.config/bho/notify.env BHO_DB=/data/census.sqlite BHO_OUT=/data/results \
+BHO_WORKERS=4 BHO_WATCH_DISK=~/.bitcoin scripts/run_census.sh 2>&1 | tee -a census.log
+```
+
+Notifications report events; they cannot report a machine that stopped without a word (power loss, a deleted VM). Check the log or `bho status` if the daily progress message does not arrive.
+
+To get one message when the public network test in GitHub Actions ends, with its status and a link to the run, add a repository secret named `BHO_NOTIFY_URL`; without it the workflow sends nothing.
+
+## 12. Containers and cloud virtual machines
 
 `docker-compose.yml` runs a checksum-verified Bitcoin Core node (`docker/bitcoind.Dockerfile`, configuration in `docker/bitcoin.conf`) and the `bho` container on one internal network; the RPC port is never published to the host. Point `BITCOIN_DATA` and `BHO_DATA` at two large disks:
 
@@ -134,4 +182,4 @@ docker compose up -d bitcoind
 docker compose run --rm bho scan --db /db/census.sqlite --workers 4 --watch-disk /node
 ```
 
-On a cloud virtual machine, size it as in section 1: at least 4 vCPUs and 16 GB of RAM, and two separate SSD data disks of at least 1 TB, one for the node and one for the database. Run the scan inside `tmux` or as a service so that a closed SSH session does not stop it, keep the RPC port closed in the network security rules, and take a disk snapshot of the database after the scan and after the first report, which builds the indexes.
+On a cloud virtual machine, size it as in section 1: at least 4 vCPUs and 32 to 64 GB of RAM, and two separate SSD data disks of at least 1 TB, one for the node and one for the database; on Azure, a Premium SSD v2 database disk with raised IOPS for the duration of the scan (see "Speed" in section 1). Run the scan inside `tmux` or as a service so that a closed SSH session does not stop it, keep the RPC port closed in the network security rules, and take a disk snapshot of the database after the scan and after the first report, which builds the indexes.

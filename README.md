@@ -54,7 +54,7 @@ The project measures the health of the ecosystem without attacking it: the code 
 - **Quantum exposure census.** Unspent value behind public keys that are already visible on chain, split by mechanism, output class, value range, and creation year, as a share of tracked value and of issued supply.
 - **Statistics, not anecdotes.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
 - **Population hygiene.** Grinding of nonce commitments against a uniform nonce, multisig policies and their key hygiene, anchor and future witness outputs, mining rewards exposed when paid, how long value stays exposed before it moves, and dust that is unlikely ever to migrate.
-- **Built for a full history.** Parallel scanning, compact storage (about 160 bytes per signature before indexes, measured on testnet4), resumable runs, retries, and reorg protection.
+- **Built for a full history.** Parallel decoding, batched writes that keep short-lived outputs in memory, a cache sized to the machine, compact storage (about 160 bytes per signature before indexes, measured on testnet4), resumable runs, retries, and reorg protection. The [runbook](docs/mainnet-runbook.md) explains what limits speed and how to size memory and disk.
 - **Verifiable numbers.** `bho verify` cross-checks the census against figures the node computes itself (`getchaintxstats`, `gettxoutsetinfo`), and every published bundle records the result.
 - **Reproducible publication.** `bho export` writes redacted, checksummed result bundles; `bho site` turns them into a static dashboard; `bho diff` compares two runs.
 - **Engineered for trust.** Zero runtime dependencies, mypy strict, property-based fuzzing of every parser, 90% coverage gate, a regtest smoke test against Bitcoin Core, a weekly end to end run on the public testnet4 network with real wallets, report invariants checked on every run, a browser check of the dashboard, CodeQL, OpenSSF Scorecard, and signed build provenance for releases and container images.
@@ -95,6 +95,7 @@ The scan starts at genesis, stops six blocks below the tip, and resumes where it
 | --- | --- |
 | `bho scan` | Fetch and decode blocks in parallel and store the census facts |
 | `bho status` | Show coverage, gaps, schema version, index state, and database size |
+| `bho notify MESSAGE` | Send a test push notification to the ntfy topic in `BHO_NOTIFY_URL` |
 | `bho report` | Evaluate rules and statistics; Markdown, JSON, or CSV |
 | `bho verify` | Cross-check the census against the node's own totals |
 | `bho export` | Write a redacted, checksummed results bundle for publication |

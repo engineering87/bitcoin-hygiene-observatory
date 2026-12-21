@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 
-from . import __version__, hygiene, security
+from . import __version__, hygiene, security, sigpass
 from .quantum import quantum_statistics
 from .rules import classify_nonces, evaluate
 from .stats import SIGNATURE_METRICS, compute_statistics
@@ -15,12 +16,43 @@ REPORT_SCHEMA_VERSION = "8"
 
 
 def build_report(
-    store: Store, evidence: str = "redacted", max_evidence: int = 25
+    store: Store, evidence: str = "redacted", max_evidence: int = 25, cache: bool = True
 ) -> dict[str, Any]:
-    """Build the full report object. Builds missing indexes first."""
+    """Build the full report object. Builds missing indexes first.
+
+    A report depends only on the scanned data and the options, so it is kept
+    in the database (``report_cache``) until the next block is written: the
+    Markdown, CSV, and JSON formats and ``bho export`` then cost one build
+    instead of one each. The returned object is always the JSON form, so a
+    cached and a fresh report render identically.
+    """
     if not store.indexes_ready():
         store.ensure_indexes()
     coverage = store.coverage()
+    cache_key = json.dumps(
+        [
+            REPORT_SCHEMA_VERSION,
+            __version__,
+            store.get_meta("chain"),
+            evidence,
+            max_evidence,
+            coverage,
+        ],
+        sort_keys=True,
+    )
+    if cache:
+        cached = store.cached_report(cache_key)
+        if cached is not None:
+            return cached
+    report: dict[str, Any] = json.loads(json.dumps(_build(store, coverage, evidence, max_evidence)))
+    store.cache_report(cache_key, report)
+    return report
+
+
+def _build(
+    store: Store, coverage: dict[str, Any], evidence: str, max_evidence: int
+) -> dict[str, Any]:
+    sigpass.prepare(store.conn)
     nonces = classify_nonces(store.conn)
     usage = security.key_usage(store.conn)
     at_risk = security.value_at_risk(store.conn, nonces)
@@ -32,7 +64,7 @@ def build_report(
         usage=usage,
         at_risk=at_risk,
     )
-    statistics = compute_statistics(store.conn, nonces)
+    statistics = compute_statistics(store.conn, nonces, usage["attributed_keys"])
     if evidence == "redacted":
         _suppress_monthly_findings(statistics["monthly"])
     statistics["key_usage"] = usage

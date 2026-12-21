@@ -20,9 +20,11 @@ Each block is written in a single transaction together with its entry in
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
-from collections.abc import Iterator
+import zlib
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -64,6 +66,30 @@ FLAG_SHORT_NONCE = 512
 OUTPUT_INVALID_KEY = 1
 OUTPUT_TRIVIAL_KEY = 2
 OUTPUT_COINBASE = 4
+# Rough memory per output held by an open batch (Python objects included).
+PENDING_BYTES = 400
+
+
+def physical_memory_mb() -> int | None:
+    """Installed memory in MB, where the platform reports it."""
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // (1024 * 1024))
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def default_scan_cache_mb() -> int:
+    """SQLite page cache for a scan: a quarter of memory, between 256 MB and 32 GB.
+
+    The scan spends most of its time on random lookups in the outputs table;
+    every page that stays in memory is a disk read saved. The rest of the
+    memory is left to the operating system cache, the workers, and the node.
+    """
+    total = physical_memory_mb()
+    if total is None:
+        return 256
+    return max(256, min(32768, total // 4))
+
 
 # Exposure mechanisms by output class.
 # Output classes whose locking script holds one public key directly.
@@ -243,6 +269,10 @@ CREATE TABLE IF NOT EXISTS exposure_snapshots (
     value_sats INTEGER NOT NULL,
     PRIMARY KEY (period, cls, exposed)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS report_cache (
+    cache_key TEXT PRIMARY KEY,
+    body      BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS revealed_key_hashes (
     key_hash     BLOB    PRIMARY KEY,
     first_height INTEGER NOT NULL,
@@ -262,6 +292,13 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_signatures_key "
     "ON signatures (key_id, height, tx_index, scheme)",
     "CREATE INDEX IF NOT EXISTS idx_signatures_height ON signatures (height)",
+    # Value at risk starts from the few compromised keys and follows them to
+    # revealed hashes and outputs, instead of scanning every output.
+    "CREATE INDEX IF NOT EXISTS idx_revealed_key_hashes_key_id "
+    "ON revealed_key_hashes (key_id) WHERE key_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_revealed_script_hashes_key_id "
+    "ON revealed_script_hashes (key_id) WHERE key_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_outputs_trivial ON outputs (txid, n) WHERE (flags & 2) != 0",
 )
 
 
@@ -419,9 +456,33 @@ def check_sqlite_version(version: str = sqlite3.sqlite_version) -> None:
 class Store:
     """Thin wrapper around a SQLite database file."""
 
-    def __init__(self, path: str | Path, cache_mb: int = 256):
+    def __init__(
+        self,
+        path: str | Path,
+        cache_mb: int = 256,
+        mmap_mb: int = 0,
+        batch_blocks: int = 1,
+        output_cache_mb: int = 1024,
+    ):
+        """Open or create a census database.
+
+        ``batch_blocks`` above 1 writes that many blocks in one transaction and
+        keeps the outputs they create in memory until the batch commits, so an
+        output created and spent within a batch never reaches the outputs
+        table. ``output_cache_mb`` bounds that memory: the batch commits early
+        when it is reached. A crash loses at most the uncommitted batch, which
+        the next scan writes again. ``mmap_mb`` memory-maps that much of the
+        database file.
+        """
         check_sqlite_version()
         self.path = str(path)
+        self.batch_blocks = max(1, int(batch_blocks))
+        self._max_pending = max(1000, int(output_cache_mb) * 1024 * 1024 // PENDING_BYTES)
+        # Outputs created in the open batch: outpoint -> [height, value, cls,
+        # key, key_id, flags, exposed], and outpoints by key for reveals.
+        self._pending: dict[tuple[bytes, int], list[Any]] = {}
+        self._pending_by_key: dict[bytes, set[tuple[bytes, int]]] = {}
+        self._blocks_in_batch = 0
         # Index builds and large GROUP BY queries spill to temporary files.
         # Keep them next to the database (usually the large disk) rather than
         # in /tmp, unless the operator chose a location.
@@ -430,6 +491,8 @@ class Store:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute(f"PRAGMA cache_size=-{int(cache_mb) * 1024}")
+        if mmap_mb > 0:
+            self.conn.execute(f"PRAGMA mmap_size={int(mmap_mb) * 1024 * 1024}")
         current = self._read_schema_version()
         if current is not None and current != SCHEMA_VERSION:
             self.conn.close()
@@ -461,19 +524,43 @@ class Store:
     def __enter__(self) -> Store:
         return self
 
-    def __exit__(self, *exc: object) -> None:
+    def __exit__(self, exc_type: object, *exc: object) -> None:
+        if exc_type is None:
+            self._settle()
         self.close()
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
+        self._settle()
         with self.conn:
             yield self.conn
+
+    def cached_report(self, cache_key: str) -> dict[str, Any] | None:
+        """A report built earlier for the same data and options, if any."""
+        row = self.conn.execute(
+            "SELECT body FROM report_cache WHERE cache_key = ?", (cache_key,)
+        ).fetchone()
+        if row is None:
+            return None
+        report: dict[str, Any] = json.loads(zlib.decompress(row[0]))
+        return report
+
+    def cache_report(self, cache_key: str, report: dict[str, Any]) -> None:
+        """Keep a built report until the next block is written."""
+        body = zlib.compress(json.dumps(report).encode("utf-8"), 6)
+        self._settle()
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO report_cache (cache_key, body) VALUES (?, ?)",
+                (cache_key, body),
+            )
 
     def get_meta(self, key: str) -> str | None:
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
 
     def set_meta(self, key: str, value: str) -> None:
+        self._settle()
         with self.conn:
             self.conn.execute(
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
@@ -543,6 +630,10 @@ class Store:
         month-end snapshots are kept up to date, so reports never rescan the
         unspent output set to rebuild history.
         """
+        # Report helpers keep per-connection copies of signature subsets; a new
+        # block makes them stale.
+        self.conn.execute("DROP TABLE IF EXISTS temp.sig_rare")
+        self.conn.execute("DELETE FROM report_cache")
         totals: dict[tuple[str, int], list[int]] = {}
         flows: dict[str, list[int]] = {}
         created: dict[str, list[int]] = {}
@@ -555,7 +646,61 @@ class Store:
             for i, v in enumerate(values):
                 entry[i] += v
 
-        with self.transaction() as c:
+        c = self.conn
+        try:
+            self._write_block(c, rows, bump, totals, flows, created, coinbase, ages, special)
+        except BaseException:
+            self.rollback_batch()
+            raise
+        self._blocks_in_batch += 1
+        if self._blocks_in_batch >= self.batch_blocks or len(self._pending) >= self._max_pending:
+            self.flush()
+
+    def _settle(self) -> None:
+        """Commit an open batch before any other write starts its own transaction."""
+        if self._blocks_in_batch or self._pending:
+            self.flush()
+
+    @property
+    def pending_outputs(self) -> int:
+        """Outputs held in memory by the open batch."""
+        return len(self._pending)
+
+    def flush(self) -> None:
+        """Write the outputs still unspent in the open batch and commit it."""
+        if self._pending:
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO outputs "
+                "(txid, n, height, value_sats, cls, key, key_id, flags, exposed) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                # Key order turns random inserts into an ordered walk of the B-tree.
+                sorted((txid, n, *entry) for (txid, n), entry in self._pending.items()),
+            )
+        self.conn.commit()
+        self._pending.clear()
+        self._pending_by_key.clear()
+        self._blocks_in_batch = 0
+
+    def rollback_batch(self) -> None:
+        """Discard the open batch; the next scan writes those blocks again."""
+        self.conn.rollback()
+        self._pending.clear()
+        self._pending_by_key.clear()
+        self._blocks_in_batch = 0
+
+    def _write_block(
+        self,
+        c: sqlite3.Connection,
+        rows: BlockRows,
+        bump: Callable[..., None],
+        totals: dict[tuple[str, int], list[int]],
+        flows: dict[str, list[int]],
+        created: dict[str, list[int]],
+        coinbase: dict[tuple[str, int], list[int]],
+        ages: dict[tuple[str, str, int], list[int]],
+        special: dict[str, list[int]],
+    ) -> None:
+        if True:  # keeps the block body at its original indentation
             self._snapshot_if_new_period(c, rows)
             c.executemany(
                 "INSERT INTO signatures (height, tx_index, vin, sig_index, input_type, scheme, "
@@ -570,29 +715,40 @@ class Store:
                         exposed, cause = 1, "created_by_design"
                     elif self._is_revealed(c, cls, key):
                         exposed, cause = 1, "created_reused"
-                cur = c.execute(
-                    "INSERT OR IGNORE INTO outputs "
-                    "(txid, n, height, value_sats, cls, key, key_id, flags, exposed) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (txid, n, height, value, cls, key, kid, flags, exposed),
-                )
-                if cur.rowcount != 1:
-                    continue  # duplicate outpoint (BIP30): the first one stays
+                outpoint = (txid, n)
+                if outpoint in self._pending or (
+                    flags & OUTPUT_COINBASE
+                    and c.execute(
+                        "SELECT 1 FROM outputs WHERE txid = ? AND n = ?", outpoint
+                    ).fetchone()
+                ):
+                    # Duplicate outpoint (BIP30): the first one stays. Only the
+                    # coinbase transactions of 2010 ever repeated a txid.
+                    continue
+                self._pending[outpoint] = [height, value, cls, key, kid, flags, exposed]
+                if key is not None:
+                    self._pending_by_key.setdefault(key, set()).add(outpoint)
                 bump(created, cls, 4, 1, value, exposed, value * exposed)
                 bump(totals, (cls, exposed), 2, 1, value)
                 if flags & OUTPUT_COINBASE:
                     bump(coinbase, (cls, exposed), 2, 1, value)
                 if exposed:
                     bump(flows, cause, 2, 1, value)
-            for txid, n in rows.spends:
-                gone = c.execute(
-                    "DELETE FROM outputs WHERE txid = ? AND n = ? "
-                    "RETURNING cls, value_sats, exposed, height, key",
-                    (txid, n),
-                ).fetchone()
-                if gone is None:
-                    continue
-                cls, value, exposed, born, key = gone
+            for txid, n in sorted(rows.spends):
+                entry = self._pending.pop((txid, n), None)
+                if entry is not None:
+                    born, value, cls, key, _, _, exposed = entry
+                    if key is not None:
+                        self._pending_by_key[key].discard((txid, n))
+                else:
+                    gone = c.execute(
+                        "DELETE FROM outputs WHERE txid = ? AND n = ? "
+                        "RETURNING cls, value_sats, exposed, height, key",
+                        (txid, n),
+                    ).fetchone()
+                    if gone is None:
+                        continue
+                    cls, value, exposed, born, key = gone
                 bump(totals, (cls, exposed), 2, -1, -value)
                 bump(ages, ("age", cls, age_bucket(rows.height - born)), 2, 1, value)
                 if exposed:
@@ -639,12 +795,18 @@ class Store:
                                 (kid, h),
                             )
                         continue
-                    for cls, value in c.execute(
+                    newly = c.execute(
                         "UPDATE outputs SET exposed = 1 WHERE key = ? AND exposed = 0 "
                         f"AND (flags & 1) = 0 AND cls IN ({placeholders}) "
                         "RETURNING cls, value_sats",
                         (h, *classes),
-                    ).fetchall():
+                    ).fetchall()
+                    for outpoint in self._pending_by_key.get(h, ()):
+                        entry = self._pending[outpoint]
+                        if entry[6] == 0 and not entry[5] & 1 and entry[2] in classes:
+                            entry[6] = 1
+                            newly.append((entry[2], entry[1]))
+                    for cls, value in newly:
                         bump(totals, (cls, 0), 2, -1, -value)
                         bump(totals, (cls, 1), 2, 1, value)
                         bump(flows, "revealed", 2, 1, value)
@@ -712,6 +874,7 @@ class Store:
 
     def ensure_indexes(self) -> None:
         """Build the secondary indexes used by reports (slow on a full chain)."""
+        self._settle()
         with self.conn:
             for stmt in _INDEXES:
                 self.conn.execute(stmt)
@@ -719,6 +882,7 @@ class Store:
 
     def drop_indexes(self) -> None:
         """Drop secondary indexes so that bulk inserts stay fast."""
+        self._settle()
         with self.conn:
             for stmt in _INDEXES:
                 self.conn.execute(f"DROP INDEX IF EXISTS {stmt.split()[5]}")

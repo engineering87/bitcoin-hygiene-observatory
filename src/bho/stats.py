@@ -162,8 +162,15 @@ def _series(
     return out
 
 
-def compute_statistics(conn: sqlite3.Connection, nonces: NonceClasses) -> dict[str, Any]:
-    """Compute population totals, coverage, rates, distributions, and series."""
+def compute_statistics(
+    conn: sqlite3.Connection, nonces: NonceClasses, distinct_keys: int | None = None
+) -> dict[str, Any]:
+    """Compute population totals, coverage, rates, distributions, and series.
+
+    ``distinct_keys`` is the number of attributed keys when the caller already
+    has it (from :func:`bho.security.key_usage`), which saves a pass over the
+    signature key index.
+    """
     _with_flagged(conn, nonces)
 
     period_of: dict[int, tuple[str, str]] = {}
@@ -230,9 +237,10 @@ def compute_statistics(conn: sqlite3.Connection, nonces: NonceClasses) -> dict[s
         "SELECT COUNT(DISTINCT s.key_id) FROM signatures s JOIN flagged_nonces f "
         "ON f.nonce = s.nonce WHERE s.key_id IS NOT NULL"
     ).fetchone()[0]
-    distinct_keys = conn.execute(
-        "SELECT COUNT(DISTINCT key_id) FROM signatures WHERE key_id IS NOT NULL"
-    ).fetchone()[0]
+    if distinct_keys is None:
+        distinct_keys = conn.execute(
+            "SELECT COUNT(DISTINCT key_id) FROM signatures WHERE key_id IS NOT NULL"
+        ).fetchone()[0]
     blocks, txs, first_time, last_time = conn.execute(
         "SELECT COUNT(*), COALESCE(SUM(transactions), 0), MIN(time), MAX(time) FROM scanned_blocks"
     ).fetchone()
