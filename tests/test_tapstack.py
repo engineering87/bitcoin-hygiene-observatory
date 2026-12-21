@@ -1,9 +1,11 @@
 """Signature attribution by running a tapscript over its stack."""
 
+import pytest
 from chainkit import FakeNode, coinbase, p2tr_script, push, schnorr_like, tx, txid, vin, vout, xonly
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from bho import tapstack
 from bho.extract import extract_transaction
 from bho.hygiene import MIN_SHAPE_INPUTS
 from bho.report import build_report, render_markdown
@@ -159,3 +161,141 @@ def test_report_lists_shapes_without_data(tmp_path):
     text = render_markdown(report)
     assert "## Tapscript signatures without a key" in text
     assert K2.hex() not in text and "HASH160" not in text
+
+
+def _ops(*names: str) -> bytes:
+    """Assemble a script from opcode names and small numbers (data goes in with push)."""
+    table = {v: k for k, v in tapstack._NAMES.items()} | {"0": 0x00}
+    return b"".join(bytes([table[n]]) for n in names)
+
+
+A, B, C, D = b"\x0a", b"\x0b", b"\x0c", b"\x0d"
+P32 = bytes(range(32))
+STACK_CASES = {
+    # name: (script, stack bottom first, expected checks)
+    "2dup": (_ops("2DUP", "2DROP") + CHECKSIG, [S1, K1], [(S1, K1)]),
+    "3dup": (_ops("3DUP", "2DROP", "DROP", "DROP") + CHECKSIG, [S1, K1, A], [(S1, K1)]),
+    "2over": (
+        _ops("2OVER") + CHECKSIGVERIFY + _ops("2DROP", "2DROP", "1"),
+        [S1, K1, A, B],
+        [(S1, K1)],
+    ),
+    "2rot": (
+        _ops("2ROT") + CHECKSIGVERIFY + _ops("2DROP", "2DROP", "1"),
+        [S1, K1, A, B, C, D],
+        [(S1, K1)],
+    ),
+    "2swap": (_ops("2SWAP") + CHECKSIGVERIFY + _ops("2DROP", "1"), [S1, K1, A, B], [(S1, K1)]),
+    "ifdup true": (_ops("IFDUP", "DROP", "DROP") + push(K1) + CHECKSIG, [S1, b"\x01"], [(S1, K1)]),
+    "ifdup false": (_ops("IFDUP", "DROP") + push(K1) + CHECKSIG, [S1, b""], [(S1, K1)]),
+    "depth": (_ops("DEPTH", "1", "NUMEQUALVERIFY") + push(K1) + CHECKSIG, [S1], [(S1, K1)]),
+    "nip": (_ops("NIP") + CHECKSIG, [S1, A, K1], [(S1, K1)]),
+    "over": (_ops("OVER", "DROP") + CHECKSIG, [S1, K1], [(S1, K1)]),
+    "pick": (
+        _ops("2", "PICK") + push(K1) + CHECKSIGVERIFY + _ops("2DROP", "DROP", "1"),
+        [S1, A, B],
+        [(S1, K1)],
+    ),
+    "roll": (
+        _ops("2", "ROLL") + push(K1) + CHECKSIGVERIFY + _ops("2DROP", "1"),
+        [S1, A, B],
+        [(S1, K1)],
+    ),
+    "rot": (_ops("ROT") + push(K1) + CHECKSIGVERIFY + _ops("2DROP", "1"), [S1, A, B], [(S1, K1)]),
+    "tuck": (_ops("TUCK") + CHECKSIGVERIFY + _ops("DROP", "1"), [S1, K1], [(S1, K1)]),
+    "size": (
+        _ops("SIZE") + push(b"\x20") + _ops("EQUALVERIFY", "DROP") + push(K1) + CHECKSIG,
+        [S1, P32],
+        [(S1, K1)],
+    ),
+    "altstack": (
+        _ops("TOALTSTACK") + push(K1) + CHECKSIGVERIFY + _ops("FROMALTSTACK", "DROP", "1"),
+        [S1, A],
+        [(S1, K1)],
+    ),
+    "notif": (
+        _ops("NOTIF") + push(K2) + CHECKSIG + _ops("ELSE") + push(K1) + CHECKSIG + _ops("ENDIF"),
+        [S2, b""],
+        [(S2, K2)],
+    ),
+    "nested if": (
+        _ops("IF", "IF")
+        + push(K1)
+        + CHECKSIG
+        + _ops("ELSE")
+        + push(K2)
+        + CHECKSIG
+        + _ops("ENDIF", "ELSE")
+        + push(K3)
+        + CHECKSIG
+        + _ops("ENDIF"),
+        [S1, b"\x01", b"\x01"],
+        [(S1, K1)],
+    ),
+    "equal on known values": (
+        push(A) + _ops("EQUAL", "IF") + push(K1) + CHECKSIG + _ops("ENDIF"),
+        [S1, A],
+        [(S1, K1)],
+    ),
+    "arithmetic": (
+        _ops("1", "2", "ADD", "3", "NUMEQUALVERIFY", "5", "1SUB", "4", "NUMEQUALVERIFY")
+        + _ops("-1", "ABS", "1", "NUMEQUALVERIFY", "0", "NOT", "VERIFY", "2", "NEGATE")
+        + push(b"\x82")
+        + _ops("NUMEQUALVERIFY", "7", "3", "SUB", "2", "MAX", "4")
+        + _ops("NUMEQUALVERIFY", "3", "2", "5", "WITHIN", "VERIFY", "2", "3", "LESSTHAN")
+        + _ops("VERIFY", "1", "0", "BOOLOR", "VERIFY", "1", "1", "BOOLAND", "VERIFY", "2", "1")
+        + _ops("GREATERTHAN", "VERIFY", "2", "2", "GREATERTHANOREQUAL", "VERIFY", "1", "2")
+        + _ops("LESSTHANOREQUAL", "VERIFY", "1", "2", "NUMNOTEQUAL", "VERIFY", "1", "0NOTEQUAL")
+        + _ops("VERIFY", "3", "4", "MIN", "3", "NUMEQUALVERIFY", "16", "1ADD")
+        + push(b"\x11")
+        + _ops("NUMEQUALVERIFY")
+        + push(K1)
+        + CHECKSIG,
+        [S1],
+        [(S1, K1)],
+    ),
+    "checksigadd counts": (
+        push(K1) + CHECKSIG + push(K2) + CHECKSIGADD + _ops("2", "NUMEQUAL"),
+        [S2, S1],
+        [(S1, K1), (S2, K2)],
+    ),
+    "key type for upgrades": (push(b"\x02" * 33) + CHECKSIG, [b"\x05"], [(b"\x05", b"\x02" * 33)]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(STACK_CASES))
+def test_stack_operations_keep_track_of_items(name):
+    script, stack, expected = STACK_CASES[name]
+    assert signature_checks(script, stack) == expected
+
+
+@pytest.mark.parametrize(
+    "script, stack",
+    [
+        (_ops("RETURN"), []),
+        (bytes([0x65]) + push(K1) + CHECKSIG, [S1]),  # OP_VERIF
+        (push(b"\x01" * 5) + _ops("1ADD"), []),  # numbers are at most 4 bytes
+        (_ops("ELSE"), []),
+        (_ops("ENDIF"), []),
+        (_ops("3DUP"), [A, B]),
+        (_ops("2OVER"), [A, B, C]),
+        (_ops("2ROT"), [A, B, C, D]),
+        (_ops("2SWAP"), [A, B, C]),
+        (_ops("5", "PICK"), [A]),
+        (b"\xa8" + _ops("IFDUP"), [A]),  # IFDUP on an unknown value
+        (_ops("2DUP"), [A]),
+        (push(b"") + CHECKSIG, [S1]),  # an empty key fails the script
+        (b"\xa8" + push(K1) + CHECKSIG, [A]),  # a signature only a hash could produce
+    ],
+)
+def test_runs_that_cannot_be_followed(script, stack):
+    assert signature_checks(script, stack) is None
+
+
+@given(st.integers(min_value=-(2**31) + 1, max_value=2**31 - 1))
+def test_script_numbers_round_trip(n):
+    from bho.tapstack import _enc, _num, _true
+
+    assert _num(_enc(n)) == n
+    assert _true(_enc(n)) is (n != 0)
+    assert not _true(b"\x00\x80")  # negative zero is false

@@ -156,10 +156,12 @@ def test_rendered_units_have_no_placeholders(tmp_path):
             capture_output=True,
             text=True,
         )
+        # verify also reports on units already installed on the host (such as
+        # warnings in Azure's own agent units); only our file matters here.
         problems = [
             line
             for line in check.stderr.splitlines()
-            if line.strip() and "not executable" not in line and "bitcoind.service" not in line
+            if "bho-census.service" in line and "not executable" not in line
         ]
         assert not problems, problems
 
