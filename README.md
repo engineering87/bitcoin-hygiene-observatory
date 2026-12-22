@@ -131,9 +131,10 @@ The node image is built from the official Bitcoin Core release tarball, checked 
 RESOURCE_GROUP=<group> VM_NAME=<name> LOCATION=<region> SSH_SOURCE=<your ip>/32 \
   bash scripts/azure/create_vm.sh                       # on your computer
 sudo bash scripts/azure/setup_vm.sh                     # on the machine
+RESOURCE_GROUP=<group> VM_NAME=<name> bash scripts/azure/destroy_vm.sh   # at the end
 ```
 
-The first script creates the machine, its two data disks, and SSH access from your address only; the second installs a verified Bitcoin Core and bho as systemd services that keep running after you log out and come back after a reboot. The [runbook](docs/mainnet-runbook.md#12-containers-and-cloud-virtual-machines) walks through the whole run.
+The first script creates the machine, its own network, its two data disks, and SSH access from your address only, and can use an existing resource group without touching anything else in it; the last deletes exactly those resources and leaves the group. The second installs a verified Bitcoin Core and bho as systemd services that keep running after you log out and come back after a reboot. The [runbook](docs/mainnet-runbook.md#12-containers-and-cloud-virtual-machines) walks through the whole run.
 
 ## What it measures
 

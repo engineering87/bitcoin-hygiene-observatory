@@ -14,14 +14,16 @@ AZURE = ROOT / "scripts" / "azure"
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="bash scripts")
 
 FAKE_AZ = """#!/usr/bin/env bash
-# Records every call; answers like a subscription with nothing created yet.
+# Records every call; answers like a subscription with nothing of ours in it.
+# GROUP_EXISTS=1 stands for a shared group that is already there.
 echo "$*" >> "$AZ_LOG"
 case "$*" in
   "account show"*) echo "test subscription" ;;
+  "group show"*) [ "${GROUP_EXISTS:-0}" = 1 ] || exit 3 ;;
   "vm list-skus"*"virtualMachines"*) printf '1\\n2\\n3\\n' ;;
   "vm list-skus"*"disks"*) printf '%s\\n' $V2_ZONES ;;
-  "network nsg show"*|"disk show"*) exit 3 ;;
-  "vm show -d"*) echo 203.0.113.10 ;;
+  "network public-ip show"*"ipAddress"*) echo 203.0.113.10 ;;
+  "network"*" show"*|"disk show"*) exit 3 ;;
   "vm show"*"--query"*) echo 0 ;;
   "vm show"*) exit 3 ;;
 esac
@@ -88,10 +90,21 @@ def test_create_vm_builds_a_regular_zonal_machine_with_two_unshared_disks(tmp_pa
     for part in (
         "--zone 1",
         "--priority Regular",
-        "--nsg test-vm-nsg",
+        "--nics test-vm-nic",
+        "--os-disk-name test-vm-os",
         "--size Standard_E8s_v5",
     ):
         assert part in vm
+    # Its own network, never one that happens to be in the group.
+    assert "-n test-vm-vnet" in call("network vnet create")
+    assert "--network-security-group test-vm-nsg" in call("network vnet create")
+    nic = call("network nic create")
+    assert "--vnet-name test-vm-vnet" in nic and "--public-ip-address test-vm-ip" in nic
+    assert "--zone 1" in call("network public-ip create")
+    assert "tags.project=bitcoin-hygiene-observatory" in call(
+        "disk update -g rg-test -n test-vm-os"
+    )
+    assert any(c.startswith("group create") for c in calls)
     rule = call("network nsg rule create")
     assert (
         "--source-address-prefixes 203.0.113.7/32" in rule
@@ -258,6 +271,17 @@ def test_estimate_adds_up_list_prices_and_skips_windows_and_spot(tmp_path):
     assert "n/a" not in out
 
 
+def test_estimate_does_not_price_a_paid_tier_rounded_to_zero(tmp_path):
+    # The Retail Prices API rounds to four decimals: Premium SSD v2 IOPS above
+    # the baseline read 0.0000, which must not become 0.00 EUR a day.
+    env, _ = fake_az(tmp_path)
+    done = run("estimate_cost.sh", {**env, "IOPS_PRICE": "0"})
+    assert done.returncode == 0, done.stderr
+    line = next(x for x in done.stdout.splitlines() if "IOPS above" in x)
+    assert "n/a" in line and "4 decimals" in line
+    assert "total is incomplete" in done.stderr
+
+
 def test_estimate_marks_prices_it_cannot_find(tmp_path):
     env, _ = fake_az(tmp_path)
     done = run("estimate_cost.sh", {**env, "LOCATION": "nowhere", "VM_SIZE": "Standard_X1"})
@@ -284,5 +308,93 @@ def test_create_vm_has_no_built_in_deployment_names(tmp_path, name):
     env, log = fake_az(tmp_path)
     env.pop(name)
     done = run("create_vm.sh", env)
+    assert done.returncode != 0 and f"set {name}" in done.stderr
+    assert not log.exists()
+
+
+def test_create_vm_leaves_an_existing_group_alone(tmp_path):
+    env, log = fake_az(tmp_path)
+    done = run("create_vm.sh", {**env, "GROUP_EXISTS": "1"})
+    assert done.returncode == 0, done.stderr
+    assert "using the existing group" in done.stdout
+    calls = log.read_text().splitlines()
+    assert not [c for c in calls if c.startswith(("group create", "group update", "group delete"))]
+    assert "destroy_vm.sh" in done.stdout
+
+
+FAKE_AZ_DESTROY = """#!/usr/bin/env bash
+# Resources exist until deleted; every call goes to the log.
+echo "$*" >> "$AZ_LOG"
+name=""
+prev=""
+for a in "$@"; do [ "$prev" = "-n" ] && name="$a"; prev="$a"; done
+case "$*" in
+  "account show"*) echo "test subscription" ;;
+  *" show "*)
+    grep -qx "$name" "$GONE" 2>/dev/null && exit 3
+    case " $EXISTING " in *" $name "*) exit 0 ;; *) exit 3 ;; esac ;;
+  *" delete "*) echo "$name" >> "$GONE" ;;
+esac
+exit 0
+"""
+
+
+def fake_destroy_az(tmp_path, existing):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    az = bin_dir / "az"
+    az.write_text(FAKE_AZ_DESTROY)
+    az.chmod(0o755)
+    log = tmp_path / "az.log"
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "AZ_LOG": str(log),
+        "GONE": str(tmp_path / "gone"),
+        "EXISTING": " ".join(existing),
+        "RESOURCE_GROUP": "shared-rg",
+        "VM_NAME": "test-vm",
+    }
+    return env, log
+
+
+def _deletes(log):
+    return [c for c in log.read_text().splitlines() if " delete " in f" {c} "]
+
+
+def test_destroy_deletes_only_the_machine_s_resources_in_order(tmp_path):
+    suffixes = ("", "-os", "-node", "-db", "-nic", "-ip", "-vnet", "-nsg")
+    ours = [f"test-vm{suffix}" for suffix in suffixes]
+    env, log = fake_destroy_az(tmp_path, [*ours, "someone-elses-vm"])
+    refused = run("destroy_vm.sh", env, answer="no\n")
+    assert refused.returncode == 1 and "nothing was deleted" in refused.stdout
+    assert not _deletes(log)
+    done = run("destroy_vm.sh", env, answer="test-vm\n")
+    assert done.returncode == 0, done.stderr
+    deletes = _deletes(log)
+    assert [c.split(" -n ")[1].split()[0] for c in deletes] == ours
+    assert not [c for c in deletes if "someone-elses-vm" in c or c.startswith("group")]
+    assert "the machine and its resources are gone" in done.stdout
+
+
+def test_destroy_dry_run_deletes_nothing(tmp_path):
+    env, log = fake_destroy_az(tmp_path, ["test-vm", "test-vm-db"])
+    done = run("destroy_vm.sh", {**env, "DRY_RUN": "1"})
+    assert done.returncode == 0, done.stderr
+    assert not _deletes(log)
+    assert "az vm delete -g shared-rg -n test-vm --yes -o none" in done.stdout
+
+
+def test_destroy_with_nothing_left_does_nothing(tmp_path):
+    env, _log = fake_destroy_az(tmp_path, [])
+    done = run("destroy_vm.sh", env)
+    assert done.returncode == 0 and "nothing to delete" in done.stdout
+
+
+@pytest.mark.parametrize("name", ["RESOURCE_GROUP", "VM_NAME"])
+def test_destroy_needs_explicit_names(tmp_path, name):
+    env, log = fake_destroy_az(tmp_path, ["test-vm"])
+    env.pop(name)
+    done = run("destroy_vm.sh", env)
     assert done.returncode != 0 and f"set {name}" in done.stderr
     assert not log.exists()

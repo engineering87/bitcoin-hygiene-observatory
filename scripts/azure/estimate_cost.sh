@@ -58,16 +58,27 @@ prices() {
 
 hourly() {
   # Price per hour of the first item whose meter matches, from an hourly or
-  # monthly unit; prints "price<TAB>meter" or nothing.
+  # monthly unit; prints "price<TAB>meter" or nothing. Tiered meters list a
+  # free tier at price 0 (the Premium SSD v2 baseline of 3000 IOPS and
+  # 125 MB/s) next to the paid one; the rows here only price the units above
+  # that baseline, so the paid tier is the one to use. The API rounds prices
+  # to four decimals, so a paid tier can read 0 (Premium SSD v2 IOPS do):
+  # that prints "below<TAB>meter", which the row reports instead of 0.00.
   local items=$1 meter=$2
   jq -r --arg m "$meter" '
     [ .[] | select(.type == "Consumption")
           | select((.productName + " " + .skuName) | test("Windows|Spot|Low Priority") | not)
-          | select(.meterName | test($m; "i")) ][0]
-    | select(. != null)
-    | (if (.unitOfMeasure | test("Month"; "i")) then .retailPrice / 730 else .retailPrice end)
-      as $p
-    | "\($p)\t\(.meterName) (\(.unitOfMeasure))"' <<<"$items"
+          | select(.meterName | test($m; "i")) ]
+    | if (map(select((.tierMinimumUnits // 0) > 0)) | length) > 0
+         and (map(select(.retailPrice > 0)) | length) == 0
+      then "below\t\(.[0].meterName) (\(.[0].unitOfMeasure))"
+      else
+        ((map(select(.retailPrice > 0)) | sort_by(-(.tierMinimumUnits // 0)) | .[0]) // .[0])
+        | select(. != null)
+        | (if (.unitOfMeasure | test("Month"; "i")) then .retailPrice / 730 else .retailPrice end)
+          as $p
+        | "\($p)\t\(.meterName) (\(.unitOfMeasure))"
+      end' <<<"$items"
 }
 
 missing=0
@@ -104,6 +115,11 @@ per_day() {
 
 row() {
   local phase=$1 label=$2 line=$3 quantity=$4 cost
+  if [[ "${line%%$'\t'*}" == below ]]; then
+    printf '  %-40s %12s   %s\n' "$label" "n/a" "price below the API's 4 decimals: check the Azure pricing calculator"
+    missing=1
+    return
+  fi
   cost=$(per_day "$line" "$quantity")
   if [[ -z "$cost" ]]; then
     printf '  %-40s %12s   %s\n' "$label" "n/a" "price not found: check the Azure pricing calculator"
@@ -146,6 +162,7 @@ total=$(awk -v a="$day_Sync" -v b="$day_Scan" -v s="$SYNC_DAYS" -v c="$SCAN_DAYS
   'BEGIN { printf "%.2f", a * s + b * c }')
 echo "Whole run: $SYNC_DAYS days of sync and pilot, $SCAN_DAYS days of scan and reports: about $total $CURRENCY"
 echo "Not included: outbound traffic (bitcoind uploads are capped by maxuploadtarget), snapshots, taxes."
+echo "Disk prices per GiB, IOPS, and MB/s are tiny and the API rounds them to four decimals, so those lines are approximate."
 if (( missing )); then
   echo "Some prices were not found, so the total is incomplete." >&2
 fi

@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 # Create the Azure virtual machine for a mainnet census, from your own computer.
 #
-# Needs the Azure CLI (az), signed in with `az login`. Every setting comes
-# from the environment; nothing about your subscription lives in the
-# repository. Safe to run again: existing resources are kept as they are.
+# Needs the Azure CLI (az), signed in with `az login` (Azure Cloud Shell, in
+# Bash, already is). Every setting comes from the environment; nothing about
+# your subscription lives in the repository. Safe to run again: existing
+# resources are kept as they are.
+#
+# The resource group may be shared with other work: an existing group is
+# used as it is (its tags and location are not touched), and every resource
+# this script creates is named after the machine (<name>-vnet, <name>-ip,
+# <name>-nic, <name>-nsg, <name>-os, <name>-node, <name>-db) and tagged, so
+# destroy_vm.sh removes exactly these and nothing else. The machine gets its
+# own virtual network: it never joins a network already in the group.
 #
 # Required (no defaults, so nothing about your deployment lives in the repository):
 #   RESOURCE_GROUP   resource group to create or reuse
@@ -21,6 +29,7 @@
 #   DISK_SKU         data disk type [PremiumV2_LRS]
 #   NODE_DISK_GB, NODE_DISK_IOPS, NODE_DISK_MBPS   node disk [1024, 5000, 200]
 #   DB_DISK_GB, DB_DISK_IOPS, DB_DISK_MBPS         database disk [2048, 3000, 125]
+#   VNET_PREFIX      address space of the machine's own network [10.87.0.0/24]
 #   TAGS             resource tags, space separated [project=bitcoin-hygiene-observatory]
 #   DRY_RUN=1        print the cost estimate and the az commands, create nothing
 #   CONFIRM=yes      skip the question after the cost estimate
@@ -51,7 +60,12 @@ DB_DISK_IOPS="${DB_DISK_IOPS:-3000}"
 DB_DISK_MBPS="${DB_DISK_MBPS:-125}"
 TAGS="${TAGS:-project=bitcoin-hygiene-observatory}"
 read -r -a TAG_ARGS <<<"$TAGS"
+VNET_PREFIX="${VNET_PREFIX:-10.87.0.0/24}"
 NSG="${VM_NAME}-nsg"
+VNET="${VM_NAME}-vnet"
+PIP="${VM_NAME}-ip"
+NIC="${VM_NAME}-nic"
+OS_DISK="${VM_NAME}-os"
 NODE_DISK="${VM_NAME}-node"
 DB_DISK="${VM_NAME}-db"
 
@@ -115,7 +129,12 @@ if [[ "${DRY_RUN:-0}" != "1" && "${CONFIRM:-}" != "yes" ]]; then
 fi
 
 step "resource group $RESOURCE_GROUP"
-run group create --name "$RESOURCE_GROUP" --location "$LOCATION" --tags "${TAG_ARGS[@]}" -o none
+if exists group show -n "$RESOURCE_GROUP"; then
+  # A shared group stays as it is: no new tags, no new location.
+  echo "using the existing group; nothing in it is changed except the resources named $VM_NAME-*"
+else
+  run group create --name "$RESOURCE_GROUP" --location "$LOCATION" --tags "${TAG_ARGS[@]}" -o none
+fi
 
 step "network security group $NSG: SSH from $SSH_SOURCE only"
 if ! exists network nsg show -g "$RESOURCE_GROUP" -n "$NSG"; then
@@ -126,14 +145,36 @@ run network nsg rule create -g "$RESOURCE_GROUP" --nsg-name "$NSG" -n allow-ssh 
   --priority 1000 --direction Inbound --access Allow --protocol Tcp \
   --source-address-prefixes "$SSH_SOURCE" --destination-port-ranges 22 -o none
 
+step "network: $VNET ($VNET_PREFIX), $PIP, $NIC"
+# Created explicitly: left to itself, az vm create may place the machine in a
+# virtual network that already exists in the group.
+if ! exists network vnet show -g "$RESOURCE_GROUP" -n "$VNET"; then
+  run network vnet create -g "$RESOURCE_GROUP" -n "$VNET" --location "$LOCATION" \
+    --address-prefixes "$VNET_PREFIX" --subnet-name default --subnet-prefixes "$VNET_PREFIX" \
+    --network-security-group "$NSG" --tags "${TAG_ARGS[@]}" -o none
+fi
+if ! exists network public-ip show -g "$RESOURCE_GROUP" -n "$PIP"; then
+  run network public-ip create -g "$RESOURCE_GROUP" -n "$PIP" --location "$LOCATION" \
+    --sku Standard --allocation-method Static --zone "$ZONE" --tags "${TAG_ARGS[@]}" -o none
+fi
+if ! exists network nic show -g "$RESOURCE_GROUP" -n "$NIC"; then
+  run network nic create -g "$RESOURCE_GROUP" -n "$NIC" --location "$LOCATION" \
+    --vnet-name "$VNET" --subnet default --network-security-group "$NSG" \
+    --public-ip-address "$PIP" --tags "${TAG_ARGS[@]}" -o none
+fi
+
 step "virtual machine $VM_NAME ($VM_SIZE, zone $ZONE)"
 if ! exists vm show -g "$RESOURCE_GROUP" -n "$VM_NAME"; then
   # Regular priority: a Spot machine can be evicted in the middle of the scan.
   run vm create -g "$RESOURCE_GROUP" -n "$VM_NAME" --location "$LOCATION" --zone "$ZONE" \
     --image "$IMAGE" --size "$VM_SIZE" --priority Regular \
     --admin-username "$ADMIN_USER" --ssh-key-values "$SSH_PUBLIC_KEY" --authentication-type ssh \
-    --os-disk-size-gb "$OS_DISK_GB" --storage-sku Premium_LRS \
-    --nsg "$NSG" --public-ip-sku Standard --tags "${TAG_ARGS[@]}" -o none
+    --os-disk-name "$OS_DISK" --os-disk-size-gb "$OS_DISK_GB" --storage-sku Premium_LRS \
+    --nics "$NIC" --tags "${TAG_ARGS[@]}" -o none
+  # The OS disk is created by the machine and does not take its tags.
+  for tag in "${TAG_ARGS[@]}"; do
+    run disk update -g "$RESOURCE_GROUP" -n "$OS_DISK" --set "tags.${tag%%=*}=${tag#*=}" -o none
+  done
 fi
 
 attach_disk() {
@@ -164,16 +205,20 @@ step "no scheduled shutdown, boot diagnostics on"
 run vm auto-shutdown -g "$RESOURCE_GROUP" -n "$VM_NAME" --off -o none 2>/dev/null || true
 run vm boot-diagnostics enable -g "$RESOURCE_GROUP" -n "$VM_NAME" -o none
 
-ip=$(query vm show -d -g "$RESOURCE_GROUP" -n "$VM_NAME" --query publicIps -o tsv 2>/dev/null || true)
+ip=$(query network public-ip show -g "$RESOURCE_GROUP" -n "$PIP" --query ipAddress -o tsv 2>/dev/null || true)
 cat <<EOF
 
-The machine is ready${ip:+ at $ip}. Next, from the repository folder:
+The machine is ready${ip:+ at $ip}. Next, from the computer allowed by SSH_SOURCE:
 
-  rsync -a --exclude .git ./ ${ADMIN_USER}@${ip:-<public ip>}:bitcoin-hygiene-observatory/
   ssh ${ADMIN_USER}@${ip:-<public ip>}
+  git clone --branch <release tag> https://github.com/engineering87/bitcoin-hygiene-observatory.git
   sudo bash bitcoin-hygiene-observatory/scripts/azure/setup_vm.sh
 
 Before the scan, raise the database disk, for example:
 
   RESOURCE_GROUP=$RESOURCE_GROUP bash scripts/azure/disk_performance.sh ${DB_DISK} 20000 600
+
+At the end, remove exactly what this script created (the group stays):
+
+  RESOURCE_GROUP=$RESOURCE_GROUP VM_NAME=$VM_NAME bash scripts/azure/destroy_vm.sh
 EOF

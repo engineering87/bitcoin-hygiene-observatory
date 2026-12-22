@@ -216,14 +216,15 @@ On a cloud virtual machine, size it as in section 1: at least 4 vCPUs and 32 to 
 
 | Script | Runs on | Does |
 | --- | --- | --- |
-| `create_vm.sh` | your computer, with the Azure CLI | Checks that the size and Premium SSD v2 are offered in the zone, then creates the resource group, a network security group that admits SSH from your address range only, a regular (not Spot) zonal Ubuntu 24.04 machine (default `Standard_E8s_v5`, 8 vCPUs, 64 GB), and two Premium SSD v2 data disks (node on LUN 0, database on LUN 1, no host caching). It turns scheduled shutdown off. Before creating anything it prints a cost estimate and asks you to type the machine name; `DRY_RUN=1` prints the estimate and the commands. |
+| `create_vm.sh` | your computer, with the Azure CLI | Checks that the size and Premium SSD v2 are offered in the zone, then creates the resource group if it does not exist (an existing, possibly shared, group is used as it is), the machine's own virtual network, public IP, and network interface, a network security group that admits SSH from your address range only, a regular (not Spot) zonal Ubuntu 24.04 machine (default `Standard_E8s_v5`, 8 vCPUs, 64 GB), and two Premium SSD v2 data disks (node on LUN 0, database on LUN 1, no host caching). It turns scheduled shutdown off. Before creating anything it prints a cost estimate and asks you to type the machine name; `DRY_RUN=1` prints the estimate and the commands. |
 | `setup_vm.sh` | the machine, as root | Formats and mounts the data disks by UUID (only if empty), creates the `bitcoin` and `bho` users, installs Bitcoin Core after checking `SHA256SUMS` and at least three builder signatures, writes `bitcoin.conf` (with uploads to other nodes capped at about 2 GB a day, since outbound traffic is billed) and `/etc/bho/census.env`, installs bho in `/opt/bho`, installs the services below, starts the node, keeps logs across reboots, stops automatic reboots after updates, and allows only SSH through the firewall. |
 | `estimate_cost.sh` | your computer or Cloud Shell | Estimates the cost per day of the sync and the scan phases, and of the whole run, from the public Azure retail prices of the region (list prices, before discounts and taxes), naming the meter behind every line. |
+| `destroy_vm.sh` | your computer or Cloud Shell | Deletes the machine and the resources named after it (`<name>`, `<name>-os`, `<name>-node`, `<name>-db`, `<name>-nic`, `<name>-ip`, `<name>-vnet`, `<name>-nsg`), in that order, after you type the machine name; never the resource group or anything else in it. |
 | `disk_performance.sh` | your computer | Raises or lowers the IOPS and throughput of a Premium SSD v2 disk while it stays attached. |
 | `wait_for_node.sh` | the machine | Waits for the initial sync and `coinstatsindex`; the census service runs it first. |
 
 ```bash
-# On your computer, or in Azure Cloud Shell, where the Azure CLI is already signed in.
+# On your computer, or in Azure Cloud Shell (choose Bash), where the Azure CLI is already signed in.
 git clone https://github.com/engineering87/bitcoin-hygiene-observatory.git
 cd bitcoin-hygiene-observatory
 RESOURCE_GROUP=<group> VM_NAME=<name> LOCATION=<region> SSH_SOURCE=<your ip>/32 \
@@ -262,15 +263,14 @@ The resource group, machine name, region, and SSH address have no defaults and c
 
 Follow it with `journalctl -u bho-census -f`, `bho-run status --db /data/bho/census.sqlite`, `node-cli getblockchaininfo`, and the notifications. An enabled service runs the pipeline again at every boot (the scan then only adds the new blocks), so run `sudo systemctl disable bho-census` once the bundle is out, and lower the disk performance again. Two things no service can handle: a machine deallocated from the portal (the services start again when it is started) and a full disk (bho stops cleanly and notifies you).
 
-**Cleaning up.** Everything the scripts create lives in the one resource group, tagged `project=bitcoin-hygiene-observatory`. Before creating the machine, note the resource groups that exist (`az group list --query "[].name" -o tsv | sort > groups-before.txt`), because Azure may add a shared `NetworkWatcherRG` with the first virtual network of a region. At the end:
+**Cleaning up.** Every resource the scripts create is named after the machine and tagged `project=bitcoin-hygiene-observatory`, and the machine has its own virtual network, so it can live in a resource group shared with other work. Before creating the machine, note the resource groups that exist (`az group list --query "[].name" -o tsv | sort > groups-before.txt`), because Azure may add a shared `NetworkWatcherRG` with the first virtual network of a region. At the end:
 
 ```bash
 scp -r azureuser@<ip>:/data/bho/results/<bundle> .     # then check it: sha256sum -c SHA256SUMS
-az resource list -g <group> -o table                    # only the machine and its parts
-az group delete -n <group> --yes                        # machine, disks, data, network
-az group list --query "[].name" -o tsv | sort | diff groups-before.txt -
+RESOURCE_GROUP=<group> VM_NAME=<name> bash scripts/azure/destroy_vm.sh
 az resource list --tag project=bitcoin-hygiene-observatory -o table
+az group list --query "[].name" -o tsv | sort | diff groups-before.txt -
 ssh-keygen -R <ip>
 ```
 
-The last two listings must be empty. Delete `NetworkWatcherRG` only if it was not in `groups-before.txt` and nobody else uses the subscription's network monitoring. The full evidence on the machine goes with its disks, as it should; Azure's activity log and billing keep a record of the resources, which no script can remove.
+The last two listings must be empty. Never run `az group delete` on a group that holds anything else. If the group was created only for the census and is now empty, `az group delete -n <group>` removes it too. Delete `NetworkWatcherRG` only if it was not in `groups-before.txt` and nobody else uses the subscription's network monitoring. The full evidence on the machine goes with its disks, as it should; Azure's activity log and billing keep a record of the resources, which no script can remove.
