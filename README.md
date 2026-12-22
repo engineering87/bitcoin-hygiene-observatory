@@ -50,12 +50,6 @@ The project measures the health of the ecosystem without attacking it: the code 
 
 <p align="center"><sub>An illustration, not data: <code>scripts/readme_animation.py</code> draws it.</sub></p>
 
-<p align="center">
-  <img src="assets/terminal.png" alt="Terminal session: bho scan, bho verify with every check passing, and the key figures of bho report" width="680">
-</p>
-
-<p align="center"><sub>Real output of <code>bho</code> on the synthetic chain of <code>scripts/demo_site.py</code>, not observations of any network; <code>scripts/readme_terminal.py</code> rebuilds the image. Published runs are on the <a href="https://engineering87.github.io/bitcoin-hygiene-observatory/">results dashboard</a>.</sub></p>
-
 ## Highlights
 
 - **Nonce hygiene.** Repeated ECDSA and Schnorr nonces under one key, across keys, and across schemes, plus nonces equal to publicly known values that reveal a key from a single signature.
@@ -100,6 +94,15 @@ bho export --db census.sqlite --node-info --out results/main-0-930000-2027-01-15
 
 The scan starts at genesis, stops six blocks below the tip, and resumes where it stopped. For a mainnet run follow the [runbook](docs/mainnet-runbook.md): node configuration, the regtest smoke test, a one year pilot, and disk and time estimates.
 
+A session looks like this:
+
+<p align="center">
+  <img src="assets/terminal.png" alt="Terminal session: bho scan, bho verify with every check passing, and the key figures of bho report" width="680">
+</p>
+
+<p align="center"><sub>Real output of <code>bho</code> on the synthetic chain of <code>scripts/demo_site.py</code>, not observations of any network; <code>scripts/readme_terminal.py</code> rebuilds the image. Published runs are on the <a href="https://engineering87.github.io/bitcoin-hygiene-observatory/">results dashboard</a>.</sub></p>
+
+
 | Command | Purpose |
 | --- | --- |
 | `bho scan` | Fetch and decode blocks in parallel and store the census facts |
@@ -140,7 +143,7 @@ The first script creates the machine, its two data disks, and SSH access from yo
 | KH-NR-002 | high | Same nonce under two or more different public keys |
 | KH-NR-003 | high | Repeated nonce where a signing key cannot be attributed |
 | KH-NR-004 | critical | Nonce equal to `x(kG)` for a publicly known `k`: one signature reveals the key |
-| KH-NR-005 | medium | Nonce commitment below 2^224, a sign of small or biased nonces |
+| KH-NR-005 | medium | Nonce commitment below 2^224: a nonce searched for or taken from a small known set |
 | KH-SIG-001 | low | High-S ECDSA signatures |
 | KH-SIG-002 | info | Non-strict DER encodings (pre-BIP66) |
 | KH-SIG-003 | medium | `SIGHASH_NONE` signatures |
@@ -209,7 +212,7 @@ flowchart LR
 | `keyforms.py` | The encodings of a public key and the hashes that expose outputs to it |
 | `curve.py` | Public secp256k1 arithmetic: key validity and the table of publicly known values |
 | `extract.py` | Signatures, tracked outputs, spends, revealed keys and scripts, and coverage per input |
-| `store.py` | Compact SQLite schema, atomic per-block writes, deferred covering indexes |
+| `store.py` | Compact SQLite schema, batched atomic writes that keep short-lived outputs in memory, deferred covering indexes |
 | `scanner.py` | Node checks, contiguity, reorg guard, and the parallel scan loop |
 | `rules.py` | Rule catalog, evaluation, and the quantum exposure census |
 | `stats.py` | Coverage, rates, distributions, and series |

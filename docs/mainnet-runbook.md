@@ -15,7 +15,7 @@ This runbook takes a run from an empty machine to a full history report. Through
 
 Measured on testnet4 to height 100000 with the progress breakdown (section 5): in the heavy part of the chain the single writer spent about half its time waiting for the workers and half writing. The workers spent 0.6 to 1.3 s decoding a full block against 0.1 s of RPC, half of it on checking that keys are points on the curve, which each worker now caches. The writer spent two thirds of its time committing batches: inserting the outputs still unspent at the end of a batch into the outputs table and its key index. Lookups of spent outputs on disk took less than a sixth. Four settings shorten the scan:
 
-- **Batches.** `bho scan` writes `--batch-blocks` blocks (default 500) in one transaction and keeps the outputs they create in memory, so an output created and spent within a batch never reaches the disk, and survivors are written in key order. On a synthetic database of 4 million outputs this cut the cost per block from 334 ms to 127 ms when 40% of spends hit recent outputs, and from 729 ms to 147 ms at 20%. Raising the batch from 100 to 500 blocks cut it by a further 12 to 20% (98 against 115 ms at 40%, 80 against 91 ms at 60%), while a less frequent WAL checkpoint made no measurable difference. A crash or Ctrl+C loses at most the open batch, which the next scan writes again; a stop between blocks (Ctrl+C, low disk) commits every completed block first. `--output-cache-mb` (default 1024) caps the memory of a batch.
+- **Batches.** `bho scan` writes `--batch-blocks` blocks (default 500) in one transaction and keeps the outputs they create in memory, so an output created and spent within a batch never reaches the disk, and survivors are written in key order. On a synthetic database of 4 million outputs this cut the cost per block from 334 ms to 127 ms when 40% of spends hit recent outputs, and from 729 ms to 147 ms at 20%. Raising the batch from 100 to 500 blocks cut it by a further 12 to 20% (98 against 115 ms at 40%, 80 against 91 ms at 60%), while a less frequent WAL checkpoint made no measurable difference. Ctrl+C, SIGTERM, and a stop for low disk commit every completed block first; a crash or a power loss loses at most the open batch, which the next scan writes again. `--output-cache-mb` (default 1024) caps the memory of a batch.
 - **Workers.** Decoding is pure Python and runs in parallel, so with 8 vCPUs use 6 to 7 workers; Bitcoin Core and the writer need a core each.
 - **Memory.** The SQLite cache defaults to a quarter of the machine's memory (between 256 MB and 32 GB; `--sqlite-cache-mb`). With batches and a 3 GB cache the same test ran at 92 ms per block. `--sqlite-mmap-mb` also maps the database file into memory when there is memory to spare.
 - **Disk.** Every lookup that misses memory is one disk read. On Azure, a Premium SSD P30 is fixed at 5,000 IOPS; a Premium SSD v2 disk can be provisioned up to 80,000 IOPS and changed while attached, so raise it for the weeks of the scan and lower it afterwards. Keep the database and the node on separate disks.
@@ -34,6 +34,8 @@ rpcthreads=8
 rpcworkqueue=64
 # Optional: lets bho verify compare the UTXO set at the exact scanned height.
 coinstatsindex=1
+# On a cloud machine, where outbound traffic is billed: about 2 GB a day of uploads.
+maxuploadtarget=2000
 ```
 
 `txindex` is not required. Wait until the node reports `initialblockdownload: false` in `bitcoin-cli getblockchaininfo`; `bho scan` refuses to start before that and refuses pruned nodes.
@@ -94,7 +96,7 @@ bho scan --db /data/census.sqlite --workers 4 --watch-disk ~/.bitcoin 2>&1 | tee
 ```
 
 - The scan starts at genesis on a new database and stops six blocks below the tip.
-- Ctrl+C or a low disk stop commits every completed block; a crash or a reboot loses at most the open batch (`--batch-blocks`, 500 by default). Run the same command again to resume.
+- Ctrl+C, SIGTERM, or a low disk stop commits every completed block; a crash or a power loss loses at most the open batch (`--batch-blocks`, 500 by default). Run the same command again to resume.
 - Node restarts and timeouts are retried automatically with backoff (up to about 8 minutes per call).
 - Measured on testnet4 (heights 0 to 100000, 29.4 million signatures, 4 workers on a 4 vCPU GitHub runner, batches of 100 blocks, schema 9): the scan took 2 h 24 min. It ran at about 18,000 signatures per second while the database was under 1 GB and at 2,000 to 4,500 once it passed 1.5 GB. The database was 5.66 GB at the end of the scan (about 190 bytes per signature, including the unspent output and key hash tables) and 7.8 GB with the report indexes; verify took 21 seconds, the indexes 12 minutes, and every report 6.5 minutes. In the heavy part of the chain the writer spent about half its time waiting for workers, whose decoding took 0.6 to 1.3 s per block against 0.1 s of RPC, and the other half writing, two thirds of it in batch commits. Half of the decoding went into checking that keys are points on the curve, which a per-worker cache of recent answers now spares for keys seen before.
 - Projected for mainnet from that rate: with 2.5 to 3.5 billion signatures, two to three weeks with four workers, and roughly 500 to 700 GB before indexes and 700 GB to 1 TB with them (the indexes added about 40% on testnet4). These are projections from a test network; the pilot gives the real numbers for your machine. More vCPUs and workers shorten the scan if the node keeps up with the requests.
@@ -131,7 +133,7 @@ bho report --db /data/census.sqlite --format csv --output yearly.csv
 
 The first report after a scan builds the indexes, which takes hours on a full chain and needs temporary space in `SQLITE_TMPDIR`. Later reports reuse them. A new scan drops the indexes again, so finish scanning before reporting.
 
-Building a report reads the signatures table about six times (rare signatures copied once into a temporary table, one aggregate pass for frequent flags, the per-block series, key usage, nonce groups, and uncompressed keys), so on a full chain one build takes hours, like the indexes. The result is kept in the database until the next block is written: the other formats and `bho export` reuse it within seconds, as long as the evidence mode and `--max-evidence` match. `--no-cache` forces a rebuild. On testnet4 at 100,000 blocks the earlier design read the table about twenty times per report and six reports did not finish within the six hour limit of the network test.
+Building a report reads the signatures table about six times (rare signatures copied once into a temporary table, one aggregate pass for frequent flags, the per-block series, key usage, nonce groups, and uncompressed keys), so on a full chain one build takes hours, like the indexes. The result is kept in the database until the next block is written: the other formats and `bho export` reuse it within seconds, as long as the evidence mode and `--max-evidence` match. `--no-cache` forces a rebuild. On testnet4 at 100,000 blocks the earlier design read the table about twenty times per report, and six reports did not finish within the six hour limit of the network test; the current design builds all of them in about 6.5 minutes, after a 12 minute index build.
 
 ## 8. Publishing
 
@@ -221,12 +223,28 @@ On a cloud virtual machine, size it as in section 1: at least 4 vCPUs and 32 to 
 | `wait_for_node.sh` | the machine | Waits for the initial sync and `coinstatsindex`; the census service runs it first. |
 
 ```bash
-# On your computer, in the repository folder.
+# On your computer, or in Azure Cloud Shell, where the Azure CLI is already signed in.
+git clone https://github.com/engineering87/bitcoin-hygiene-observatory.git
+cd bitcoin-hygiene-observatory
 RESOURCE_GROUP=<group> VM_NAME=<name> LOCATION=<region> SSH_SOURCE=<your ip>/32 \
-  bash scripts/azure/create_vm.sh
-rsync -a --exclude .git ./ azureuser@<ip>:bitcoin-hygiene-observatory/
+  SSH_PUBLIC_KEY=<your public key file> bash scripts/azure/create_vm.sh
+
+# From your computer: the machine admits SSH from SSH_SOURCE only.
 ssh azureuser@<ip>
+git clone --branch <release tag> https://github.com/engineering87/bitcoin-hygiene-observatory.git
 sudo bash bitcoin-hygiene-observatory/scripts/azure/setup_vm.sh
+```
+
+Pin a release tag on the machine, so the bundle's tool version names the code that produced it. `SSH_SOURCE` is the public address of the computer you connect from (not of Cloud Shell), and `SSH_PUBLIC_KEY` the public key of that computer.
+
+To pay less while the node syncs, start with a smaller machine (`VM_SIZE=Standard_E4s_v5`, 4 vCPUs and 32 GB), the node disk at its baseline performance (`NODE_DISK_IOPS=3000 NODE_DISK_MBPS=125`), and a 1 TB database disk (`DB_DISK_GB=1024`); the estimate takes the scan phase from `SCAN_VM_SIZE` and `SCAN_DB_DISK_*`. Before the pilot, grow both:
+
+```bash
+az vm deallocate -g <group> -n <name>
+az vm resize -g <group> -n <name> --size Standard_E8s_v5
+az disk update -g <group> -n <name>-db --size-gb 2048
+az vm start -g <group> -n <name>
+# Then on the machine: sudo resize2fs "$(findmnt -no SOURCE /data/bho)"
 ```
 
 The resource group, machine name, region, and SSH address have no defaults and come only from your environment, so nothing about your deployment lives in the repository; every other setting has a default listed at the top of each script, and both can run again safely. Check that the blockchain still fits the node disk (`NODE_DISK_GB`) when you create the machine.
@@ -236,10 +254,23 @@ The resource group, machine name, region, and SSH address have no defaults and c
 - `bitcoind` starts at boot once the node disk is mounted, restarts after a crash, and gets up to 15 minutes to flush its state when it stops.
 - `bho-census` runs `scripts/run_census.sh` (scan, verify, report, export, with notifications) as the `bho` user with the settings in `/etc/bho/census.env`. It first waits for the node to finish its sync. Stopping it sends SIGINT, as Ctrl+C does, so bho commits every completed block (bho treats SIGTERM the same way, for `docker stop`); after a crash or a reboot it starts again and the scan resumes. It does not restart after a clean finish, after a stop for low disk space (exit 3, which needs you), or after five failures in six hours.
 
-`setup_vm.sh` starts the node and installs `bho-census` without starting it, so you can run the fixture tests and the pilot first (sections 3 and 4) with `bho-run`, which runs bho as the service user with the census settings. Then:
+`setup_vm.sh` starts the node and installs `bho-census` without starting it, so you can run the fixture tests and the pilot first (sections 3 and 4). It adds your admin user to the `bitcoin` group, which can read the node's RPC cookie (log in again for it to apply): run the fixture tests from your clone with `--rpc-cookie /data/bitcoin/.cookie`, and the pilot with `bho-run`, which runs bho as the service user with the census settings, for example `bho-run scan --db /data/bho/pilot.sqlite --from <height>`. Then:
 
 1. Lower `dbcache` in `/etc/bitcoin/bitcoin.conf` to about 4000 and run `sudo systemctl restart bitcoind`, so memory goes to the census database.
 2. Raise the database disk, for example `RESOURCE_GROUP=<group> bash scripts/azure/disk_performance.sh <name>-db 20000 600`, and put your ntfy topic and any `BHO_SCAN_ARGS` from the pilot in `/etc/bho/census.env`.
 3. `sudo systemctl enable --now bho-census`, then log out.
 
 Follow it with `journalctl -u bho-census -f`, `bho-run status --db /data/bho/census.sqlite`, `node-cli getblockchaininfo`, and the notifications. An enabled service runs the pipeline again at every boot (the scan then only adds the new blocks), so run `sudo systemctl disable bho-census` once the bundle is out, and lower the disk performance again. Two things no service can handle: a machine deallocated from the portal (the services start again when it is started) and a full disk (bho stops cleanly and notifies you).
+
+**Cleaning up.** Everything the scripts create lives in the one resource group, tagged `project=bitcoin-hygiene-observatory`. Before creating the machine, note the resource groups that exist (`az group list --query "[].name" -o tsv | sort > groups-before.txt`), because Azure may add a shared `NetworkWatcherRG` with the first virtual network of a region. At the end:
+
+```bash
+scp -r azureuser@<ip>:/data/bho/results/<bundle> .     # then check it: sha256sum -c SHA256SUMS
+az resource list -g <group> -o table                    # only the machine and its parts
+az group delete -n <group> --yes                        # machine, disks, data, network
+az group list --query "[].name" -o tsv | sort | diff groups-before.txt -
+az resource list --tag project=bitcoin-hygiene-observatory -o table
+ssh-keygen -R <ip>
+```
+
+The last two listings must be empty. Delete `NetworkWatcherRG` only if it was not in `groups-before.txt` and nobody else uses the subscription's network monitoring. The full evidence on the machine goes with its disks, as it should; Azure's activity log and billing keep a record of the resources, which no script can remove.

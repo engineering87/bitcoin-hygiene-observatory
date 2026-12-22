@@ -12,9 +12,13 @@ All data comes from a fully validating, unpruned Bitcoin Core node through JSON-
 | --- | --- |
 | Input | A non-coinbase transaction input. |
 | Signature | An ECDSA or BIP340 signature extracted from an input, parsed from known positions in P2PK, P2PKH, P2WPKH, P2SH-P2WPKH, and Taproot key path spends, and from strictly encoded stack items in multisig, P2SH, P2WSH, and Taproot script path spends whose script contains signature checking opcodes. |
-| Attributed signature | A signature whose public key is known without computing message digests: single-key templates and Taproot key path spends. |
+| Attributed signature | A signature whose public key is known without computing message digests: single-key templates, Taproot key path spends, and the signature checks of Taproot script path spends (see below). |
 | Tracked output | A P2PK, bare multisig, P2TR, P2PKH, P2WPKH, P2SH, or P2WSH output created in the scanned range. Only unspent tracked outputs are kept. Genesis block outputs are excluded, because Bitcoin Core never adds them to the UTXO set. |
 | Period | UTC calendar year or month of the block header timestamp. |
+
+## Signature attribution in Taproot script paths
+
+A script path spend carries its script and the stack it ran on. The Observatory runs the script over that stack to see which item each signature check consumed as the signature and which as the key, wherever the check sits: after a hash lock or a timelock, in a branch, in a `CHECKSIGADD` policy, or against a key pushed by the witness. Nothing is verified and nothing is hashed: the transaction is in a block, so every check passed, and values that only a hash or a comparison could produce stay unknown. When the path depends on such a value, or the script uses an opcode that is not followed, simpler position rules apply (a leaf that starts with its checks), and any signature left over has no key. The report counts those by script shape, a template with every push replaced by its length, so the gap stays visible and its cause readable.
 
 ## Extraction coverage
 
@@ -44,7 +48,7 @@ An unspent output counts as exposed when its public key is visible on chain: by 
 - The nonce commitment statistic measures grinding for short `r` or `R`, not the quality of the secret nonce: `x(kG)` looks uniform whatever the bias of `k`. Biased secret nonces, such as the fixed low bits behind the 2026 Taproot key recoveries, can be found only with the signed message digests, which the tool never computes. A nonce reused many times counts each time; read a high score together with KH-NR-001.
 - The two duplicate coinbase transactions of 2010 (BIP30) keep the height of their first occurrence; Bitcoin Core keeps the second. Values and counts are unaffected.
 - Block timestamps are not monotonic. A block timestamped before its predecessor across a month boundary can shift a month-end snapshot by a block or two.
-- In Taproot script paths, each spend's script is run over the stack it carried, to see which item each signature check consumed as the signature and which as the key, wherever the check sits: after hash locks or timelocks, in a branch, in a `CHECKSIGADD` policy, or with a key pushed by the witness. No signature is checked and no hash is computed: the transaction is in a block, so every check passed. When the path depends on a value only a hash or a comparison could produce, or the script uses an opcode that is not followed, the older position rules apply (a leaf that starts with its checks), and the remaining signatures have no key. The report counts those by script shape, a template with every push replaced by its length, so the gap is visible and its cause can be read. Legacy multisig signatures are not attributed, since matching them to keys would need message digests. Repeated nonces among signatures without a key are reported separately (KH-NR-003).
+- Legacy multisig signatures are not attributed, since matching them to keys would need message digests. A few tapscript signatures, whose check depends on a hash, a comparison, or an opcode that is not followed, have no key either: 4 of 9.3 million on testnet4 to height 100000. The report counts them by script shape, and repeated nonces without a key are reported under KH-NR-003.
 - The table of publicly known nonces and keys covers `k` from 1 to 1024 and `k = 1/2`.
 - Scans that do not start at genesis miss earlier signatures and outputs; reports state this as a caveat.
 

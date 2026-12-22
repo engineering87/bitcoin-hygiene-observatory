@@ -1,6 +1,6 @@
 # Validation
 
-A census is only useful if its numbers can be checked. The Observatory is validated at four levels, from the parser to independent published figures.
+A census is only useful if its numbers can be checked. The Observatory is validated at five levels, from the parser to independent published figures and the report's agreement with itself.
 
 ## 1. Parser correctness
 

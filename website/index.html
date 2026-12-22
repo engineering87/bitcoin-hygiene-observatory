@@ -193,7 +193,7 @@ footer a { color: var(--slate); }
           <tr><td class="id">KH-NR-002</td><td>The same nonce shared by different keys: a broken random number source</td><td class="sev-col"><span class="sev high">high</span></td></tr>
           <tr><td class="id">KH-NR-003</td><td>A repeated nonce in multisig or script spends</td><td class="sev-col"><span class="sev high">high</span></td></tr>
           <tr><td class="id">KH-NR-004</td><td>A publicly known nonce: one signature is enough to reveal the key</td><td class="sev-col"><span class="sev critical">critical</span></td></tr>
-          <tr><td class="id">KH-NR-005</td><td>A nonce with 32 or more leading zero bits: a small or biased random number source</td><td class="sev-col"><span class="sev">medium</span></td></tr>
+          <tr><td class="id">KH-NR-005</td><td>A nonce commitment with 32 or more leading zero bits: a nonce searched for or taken from a small known set</td><td class="sev-col"><span class="sev">medium</span></td></tr>
           <tr class="group"><td colspan="3">Signature practice</td></tr>
           <tr><td class="id">KH-SIG-001 to 006</td><td>High-S and non-strict DER signatures, SIGHASH_NONE, the SIGHASH_SINGLE bug, duplicate signatures, and non-standard sighash bytes</td><td class="sev-col"><span class="sev">info to high</span></td></tr>
           <tr class="group"><td colspan="3">Keys</td></tr>
