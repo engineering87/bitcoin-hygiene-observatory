@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 
 SLOW_BHO = textwrap.dedent(
     """
-    import sys, time
+    import os, sys, time
     sys.path[:0] = [{tests!r}, {src!r}]
     from chainkit import FakeNode, coinbase, p2pkh_script, vout
     from bho import cli
@@ -29,6 +29,8 @@ SLOW_BHO = textwrap.dedent(
     def slow(method, *params):
         if method == "getblock":
             time.sleep(0.02)
+            with open(os.environ["SERVED"], "a") as served:
+                served.write(".")
         return call(method, *params)
 
     node.call = slow
@@ -54,12 +56,19 @@ def test_sigterm_saves_completed_blocks_and_a_rerun_resumes(tmp_path):
         "--batch-blocks",
         "1000",
     ]
-    env = {**os.environ, "BHO_NOTIFY_URL": ""}
+    served = tmp_path / "served"
+    env = {**os.environ, "BHO_NOTIFY_URL": "", "SERVED": str(served)}
     proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, env=env)
-    deadline = time.monotonic() + 30
-    while not db.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    time.sleep(1.5)  # well inside the scan of 394 blocks, at about 50 blocks a second
+    # Stop once the node has served 40 blocks: the scan is well under way, whatever
+    # the start-up time of the machine (slow on macOS runners), and far from its end.
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if served.exists() and served.stat().st_size >= 40:
+            break
+        time.sleep(0.02)
+    else:
+        proc.kill()
+        pytest.fail("the scan never got going")
     proc.send_signal(signal.SIGTERM)
     _, err = proc.communicate(timeout=60)
     assert proc.returncode == 130, err
