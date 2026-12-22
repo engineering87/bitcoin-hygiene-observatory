@@ -85,6 +85,8 @@ def test_sigterm_saves_completed_blocks_and_a_rerun_resumes(tmp_path):
     assert count == top + 1 > len(heights) and top >= 390
 
 
+# On Windows os.kill ends the process (TerminateProcess) instead of delivering a signal.
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.parametrize("signum", ["SIGINT", "SIGTERM"])
 def test_a_stop_during_a_write_finishes_that_block_and_keeps_the_batch(tmp_path, signum):
     """The writer is busy about half the time; a stop that lands mid-write must not
