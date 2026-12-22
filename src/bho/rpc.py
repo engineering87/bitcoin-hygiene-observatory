@@ -57,7 +57,10 @@ class RpcClient:
     Amounts are decoded as :class:`decimal.Decimal` so that satoshi values
     are exact. Connection failures, timeouts, HTTP 5xx answers, and the
     warm-up error are retried with exponential backoff, because a full
-    chain scan runs for days and must survive node restarts.
+    chain scan runs for days and must survive node restarts. With
+    ``cookie_path``, a rejected login reads the cookie again: Bitcoin Core
+    writes a new one at every start, so a restarted node is reached again
+    instead of stopping the scan.
     """
 
     def __init__(
@@ -69,15 +72,34 @@ class RpcClient:
         retries: int = 8,
         backoff: float = 2.0,
         max_backoff: float = 120.0,
+        cookie_path: str | Path | None = None,
     ):
         self.url = url
+        self.cookie_path = cookie_path
         self.timeout = timeout
         self.retries = retries
         self.backoff = backoff
         self.max_backoff = max_backoff
-        token = base64.b64encode(f"{user}:{password}".encode()).decode()
-        self._auth = f"Basic {token}"
+        self._auth = self._basic(user, password)
         self._next_id = 0
+
+    @staticmethod
+    def _basic(user: str, password: str) -> str:
+        return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+    def _reread_cookie(self, method: str) -> None:
+        """After a rejected login: take a new cookie, or wait for one."""
+        if self.cookie_path is None:
+            raise RpcError(f"{method}: HTTP 401, check RPC credentials")
+        try:
+            auth = self._basic(*read_cookie(self.cookie_path))
+        except (OSError, RpcError) as exc:
+            # A node that is restarting deletes its cookie before writing a new one.
+            raise _Transient(f"{method}: waiting for the node's new cookie ({exc})") from exc
+        if auth == self._auth:
+            raise RpcError(f"{method}: HTTP 401 with the current cookie, check RPC access")
+        self._auth = auth
+        raise _Transient(f"{method}: the node restarted with a new cookie")
 
     def _once(self, method: str, params: tuple[Any, ...]) -> Any:
         self._next_id += 1
@@ -95,7 +117,7 @@ class RpcClient:
         except urllib.error.HTTPError as exc:
             body = exc.read()
             if exc.code == 401:
-                raise RpcError(f"{method}: HTTP 401, check RPC credentials") from exc
+                self._reread_cookie(method)
             if exc.code >= 500 and not body:
                 raise _Transient(f"{method}: HTTP {exc.code}") from exc
             if not body:

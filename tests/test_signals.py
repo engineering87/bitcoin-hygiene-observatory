@@ -83,3 +83,30 @@ def test_sigterm_saves_completed_blocks_and_a_rerun_resumes(tmp_path):
         count, top = conn.execute("SELECT COUNT(*), MAX(height) FROM scanned_blocks").fetchone()
     # The rerun resumed and finished: contiguous, and past where SIGTERM stopped it.
     assert count == top + 1 > len(heights) and top >= 390
+
+
+@pytest.mark.parametrize("signum", ["SIGINT", "SIGTERM"])
+def test_a_stop_during_a_write_finishes_that_block_and_keeps_the_batch(tmp_path, signum):
+    """The writer is busy about half the time; a stop that lands mid-write must not
+    roll back the open batch, only wait for the block in hand."""
+    from test_census import node_for_chain
+
+    from bho.scanner import plan_scan, run_scan
+    from bho.store import Store
+
+    node = node_for_chain()
+    with Store(tmp_path / "w.sqlite", batch_blocks=500) as store:
+        original = store._write_block
+
+        def write_and_get_signalled(c, rows, *args):
+            if rows.height == 2:
+                os.kill(os.getpid(), getattr(signal, signum))
+            return original(c, rows, *args)
+
+        store._write_block = write_and_get_signalled
+        with pytest.raises(KeyboardInterrupt):
+            run_scan(node, store, plan_scan(node, store, None, None, 1), progress=lambda _: None)
+        heights = [h for (h,) in store.conn.execute("SELECT height FROM scanned_blocks ORDER BY 1")]
+    assert heights == [0, 1, 2]
+    # The handlers are back: a later Ctrl+C behaves as usual.
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler

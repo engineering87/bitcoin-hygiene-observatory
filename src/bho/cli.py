@@ -206,9 +206,12 @@ def _parser() -> argparse.ArgumentParser:
 def _node(args: argparse.Namespace) -> RpcClient:
     if args.rpc_cookie:
         user, password = read_cookie(args.rpc_cookie)
-    else:
-        user, password = credentials_from_env() or read_cookie(DEFAULT_COOKIE)
-    return RpcClient(args.rpc_url, user, password)
+        return RpcClient(args.rpc_url, user, password, cookie_path=args.rpc_cookie)
+    credentials = credentials_from_env()
+    if credentials:
+        return RpcClient(args.rpc_url, *credentials)
+    user, password = read_cookie(DEFAULT_COOKIE)
+    return RpcClient(args.rpc_url, user, password, cookie_path=DEFAULT_COOKIE)
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:

@@ -59,3 +59,25 @@ def test_read_cookie(tmp_path):
     cookie.write_text("broken")
     with pytest.raises(RpcError):
         read_cookie(cookie)
+
+
+def test_a_restarted_node_is_reached_with_its_new_cookie(server, tmp_path, capsys):
+    """Bitcoin Core writes a new cookie at every start: a scan must not stop on it."""
+    cookie = tmp_path / ".cookie"
+    cookie.write_text("user:stale\n")
+    client = RpcClient(server, *read_cookie(cookie), backoff=0.01, cookie_path=cookie)
+    cookie.write_text("user:pass\n")  # the node restarted
+    assert client.call("echo", 2)["echo"] == [2]
+    assert "new cookie" in capsys.readouterr().err
+
+
+def test_cookie_waits_while_the_node_restarts_then_gives_up_on_a_bad_one(server, tmp_path):
+    cookie = tmp_path / ".cookie"
+    cookie.write_text("user:stale\n")
+    client = RpcClient(server, *read_cookie(cookie), retries=2, backoff=0.01, cookie_path=cookie)
+    cookie.unlink()  # node shutting down: no cookie yet
+    with pytest.raises(RpcError, match="gave up"):
+        client.call("echo")
+    cookie.write_text("user:stale\n")  # same rejected cookie: no point in waiting
+    with pytest.raises(RpcError, match="401 with the current cookie"):
+        client.call("echo")

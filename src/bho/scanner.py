@@ -11,7 +11,9 @@ from __future__ import annotations
 import multiprocessing
 import os
 import shutil
+import signal
 import sys
+import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
@@ -272,7 +274,8 @@ def run_scan(
     store.drop_indexes()
     tracker = _Progress(plan, progress_every, report, store.path, guard, store.write_stats)
     try:
-        _scan(node, store, plan, tracker, workers)
+        with _StopBetweenBlocks() as stopper:
+            _scan(node, store, plan, tracker, workers, stopper)
     except BaseException:
         # Keep every block completed before the stop. A block interrupted
         # halfway was already rolled back with its batch by write_block.
@@ -285,14 +288,66 @@ def run_scan(
     return tracker.written
 
 
-def _scan(node: NodeApi, store: Store, plan: ScanPlan, tracker: _Progress, workers: int) -> None:
+class _StopBetweenBlocks:
+    """Hold Ctrl+C and SIGTERM until the block being written is complete.
+
+    An interrupt in the middle of a write rolls back the whole open batch
+    (up to ``--batch-blocks`` blocks). While a block is written, a stop
+    request is noted instead and raised as KeyboardInterrupt right after
+    the write, so the scan always stops between blocks and keeps them all.
+    Only the main thread can install signal handlers; elsewhere this does
+    nothing and interrupts behave as before.
+    """
+
+    SIGNALS = (signal.SIGINT, signal.SIGTERM)
+
+    def __init__(self) -> None:
+        self.writing = False
+        self.requested = False
+        self.previous: dict[int, Any] = {}
+
+    def __enter__(self) -> _StopBetweenBlocks:
+        if threading.current_thread() is threading.main_thread():
+            for sig in self.SIGNALS:
+                self.previous[sig] = signal.signal(sig, self._handle)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        for sig, handler in self.previous.items():
+            signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
+
+    def _handle(self, signum: int, frame: object) -> None:
+        if self.writing:
+            self.requested = True
+            return
+        raise KeyboardInterrupt
+
+    def write(self, store: Store, rows: BlockRows) -> None:
+        self.writing = True
+        try:
+            store.write_block(rows)
+        finally:
+            self.writing = False
+        if self.requested:
+            raise KeyboardInterrupt
+
+
+def _scan(
+    node: NodeApi,
+    store: Store,
+    plan: ScanPlan,
+    tracker: _Progress,
+    workers: int,
+    stopper: _StopBetweenBlocks | None = None,
+) -> None:
+    stopper = stopper or _StopBetweenBlocks()
     heights = range(plan.start, plan.stop + 1)
     if workers <= 1:
         for height in heights:
             began = time.perf_counter()
             rows = fetch_rows(node, height)
             fetched = time.perf_counter()
-            store.write_block(rows)
+            stopper.write(store, rows)
             tracker.tick(rows, fetched - began, time.perf_counter() - fetched)
         return
 
@@ -317,7 +372,7 @@ def _scan(node: NodeApi, store: Store, plan: ScanPlan, tracker: _Progress, worke
                 began = time.perf_counter()
                 rows = pending.pop(next_height).result()
                 fetched = time.perf_counter()
-                store.write_block(rows)
+                stopper.write(store, rows)
                 tracker.tick(rows, fetched - began, time.perf_counter() - fetched)
                 next_height += 1
                 following = next(upcoming, None)
