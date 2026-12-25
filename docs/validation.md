@@ -50,7 +50,7 @@ Expected differences:
 - It excludes outputs locked to invalid keys, which some estimates count.
 - Figures move with time as coins are spent, reused, or migrated; compare runs at similar heights.
 
-For nonce reuse, Brengel and Rossow (RAID 2018) report that nonce reuse has recurred in Bitcoin and could have been exploited to steal 412.80 BTC, and a later multi-chain study from the University of Liège (ORBi 2268/339407) reports active exploitation on Bitcoin and Ethereum. A full history census should find repeated nonce groups across many years; a result of zero would indicate a defect.
+For nonce reuse, Brengel and Rossow (RAID 2018) report that nonce reuse has recurred in Bitcoin and could have been exploited to steal 412.80 BTC, and a later multi-chain study from the University of Liège (ORBi 2268/339407) reports active exploitation on Bitcoin and Ethereum. A full-history census should find repeated nonce groups across many years; a result of zero would indicate a defect.
 
 ### References
 

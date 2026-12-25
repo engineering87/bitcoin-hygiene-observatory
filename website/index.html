@@ -151,13 +151,14 @@ footer a { color: var(--slate); }
       <a href="#quantum">Quantum exposure</a>
       <a href="#run">Run it</a>
       <a href="results/">Results</a>
+      <a href="docs/">Documentation</a>
       <a href="https://github.com/engineering87/bitcoin-hygiene-observatory">GitHub</a>
     </nav>
   </header>
 
   <main>
     <div class="hero">
-      <h1>See how Bitcoin keys are really used.</h1>
+      <h1>How Bitcoin keys are used, measured block by block.</h1>
       <p class="lede">The Observatory reads every block from your own Bitcoin Core node and measures the cryptographic hygiene of the whole chain: reused and predictable nonces, weak and invalid keys, unsafe signature practices, and the value that a future quantum computer could reach. Every number states its denominator and can be checked against the node.</p>
       <div class="actions">
         <a class="button primary" href="https://github.com/engineering87/bitcoin-hygiene-observatory">Get the code on GitHub</a>
@@ -203,7 +204,7 @@ footer a { color: var(--slate); }
         </tbody>
       </table>
       <div class="prose">
-        <p style="margin-top:18px">Each report puts findings in proportion: how many inputs were examined, how many yielded a signature, the share of low-R and Schnorr signatures, sighash types, nonce commitment grinding, multisig policies, outputs left to anyone or to no one, and yearly and monthly series. <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/rules.md">Read the rule definitions</a>.</p>
+        <p style="margin-top:18px">Each report puts findings in proportion: how many inputs were examined, how many yielded a signature, the share of low-R and Schnorr signatures, sighash types, nonce commitment grinding, multisig policies, outputs left to anyone or to no one, and yearly and monthly series. <a href="docs/rules/">Read the rule definitions</a>.</p>
       </div>
     </section>
 
@@ -224,22 +225,22 @@ footer a { color: var(--slate); }
           <p>A spend reveals the key behind a hash. Any coins left at, or sent again to, that address stay exposed.</p>
         </div>
         <div class="safe">
-          <span class="state">hash protected</span>
+          <span class="state">hash-protected</span>
           <h3>Unspent, never reused</h3>
-          <p>Only the hash is known. The key appears when the coins move, ideally to a quantum resistant output.</p>
+          <p>Only the hash is known. The key appears when the coins move, ideally to a quantum-resistant output.</p>
         </div>
       </div>
       <div class="prose">
-        <p>Reports break exposure down by output type, value, creation year, and how long the coins have not moved, and compare it with the issued supply. Long dormant exposed coins matter most: their keys may be lost, so they can never migrate.</p>
-        <p>They also follow exposure through time: the exposed value at the end of every month of the chain, what added to it (new outputs exposed by design, coins sent to reused addresses, spends that reveal keys) and what removed it, how many keys hold most of the exposed value, how much new mining reward was exposed when paid, how long exposed value waits before it moves, how much of it is dust unlikely ever to move, and how many days of block space a move to post-quantum outputs would take. The method and sources are in the <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/quantum-analysis.md">quantum analysis</a>.</p>
-        <p class="source">For scale, Glassnode estimated in 2026 that 6.04 million BTC, 30.2% of the issued supply, sit behind visible public keys. The Observatory publishes its own figures with open code and compares them with such estimates in its <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/validation.md">validation notes</a>.</p>
+        <p>Reports break exposure down by output type, value, creation year, and how long the coins have not moved, and compare it with the issued supply. Long-dormant exposed coins matter most: their keys may be lost, so they can never migrate.</p>
+        <p>They also follow exposure through time: the exposed value at the end of every month of the chain, what added to it (new outputs exposed by design, coins sent to reused addresses, spends that reveal keys) and what removed it, how many keys hold most of the exposed value, how much new mining reward was exposed when paid, how long exposed value waits before it moves, how much of it is dust unlikely ever to move, and how many days of block space a move to post-quantum outputs would take. The method and sources are in the <a href="docs/quantum-analysis/">quantum analysis</a>.</p>
+        <p class="source">For scale, Glassnode estimated in 2026 that 6.04 million BTC, 30.2% of the issued supply, sit behind visible public keys. The Observatory publishes its own figures with open code and compares them with such estimates in its <a href="docs/validation/">validation notes</a>.</p>
       </div>
     </section>
 
     <section id="run">
       <div class="prose">
         <h2>Run it on your own node</h2>
-        <p>You need Python 3.10 or later and a synced, unpruned Bitcoin Core node. Nothing leaves your machine.</p>
+        <p>You need Python 3.10 or later and a synced, unpruned Bitcoin Core node. The census stays on your machine, and you decide what to publish.</p>
         <ol class="steps">
           <li><div><strong>Scan</strong><p>Read every block from genesis with parallel workers. Interrupted runs resume where they stopped.</p></div></li>
           <li><div><strong>Verify</strong><p>Compare the census with totals the node computes itself: transaction counts and the UTXO set.</p></div></li>
@@ -247,7 +248,7 @@ footer a { color: var(--slate); }
           <li><div><strong>Publish</strong><p>Export a redacted, checksummed bundle with a provenance manifest.</p></div></li>
         </ol>
       </div>
-<pre><span class="c"># install the command line tool from GitHub</span>
+<pre><span class="c"># install the command-line tool from GitHub</span>
 pip install git+https://github.com/engineering87/bitcoin-hygiene-observatory
 
 bho scan   --db census.sqlite --workers 4
@@ -255,21 +256,21 @@ bho verify --db census.sqlite
 bho report --db census.sqlite --output report.md
 bho export --db census.sqlite --node-info --out results/main-0-930000-2027-01-15</pre>
       <div class="prose">
-        <p style="margin-top:18px">Projected from a testnet4 run, a full history takes two to three weeks with four workers and roughly 500 to 700 GB of disk before indexes and 700 GB to 1 TB with them; the first published run will replace these projections. The <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/mainnet-runbook.md">mainnet runbook</a> covers hardware, node settings, a one year pilot, containers, and cloud virtual machines.</p>
+        <p style="margin-top:18px">Projected from a testnet4 run, a full-history scan takes two to three weeks with four workers and roughly 500 to 700 GB of disk before indexes and 700 GB to 1 TB with them; the first published run will replace these projections. The <a href="docs/mainnet-runbook/">mainnet runbook</a> covers hardware, node settings, a one-year pilot, containers, and cloud virtual machines.</p>
       </div>
     </section>
 
     <section id="trust">
       <div class="prose">
-        <h2>Built to be trusted</h2>
+        <h2>Safeguards</h2>
         <ul class="commitments">
-          <li><strong>No key recovery, by design.</strong> The code never computes message digests or private keys and moves no funds. Detecting a weakness is not exploiting it.</li>
+          <li><strong>No key recovery, by design.</strong> The code never computes message digests or private keys and moves no funds.</li>
           <li><strong>Redacted by default.</strong> Published results never list the inputs behind a finding. Full evidence is for private disclosure to affected vendors.</li>
           <li><strong>Checked against the node.</strong> Every published run records the result of <code>bho verify</code>.</li>
           <li><strong>Reproducible.</strong> Each bundle states the tool, schema, and Bitcoin Core versions, the last block hash, and a checksum for every file.</li>
           <li><strong>Small and auditable.</strong> No runtime dependencies, strict typing, fuzzed parsers, a coverage gate, and a weekly test against a real Bitcoin Core node.</li>
         </ul>
-        <p style="margin-top:16px"><a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/ETHICS.md">Read the ethics policy</a> and the <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/docs/methodology.md">methodology</a>.</p>
+        <p style="margin-top:16px"><a href="docs/ETHICS/">Read the ethics policy</a> and the <a href="docs/methodology/">methodology</a>.</p>
       </div>
     </section>
 
@@ -293,7 +294,7 @@ https://github.com/engineering87/bitcoin-hygiene-observatory</pre>
   </main>
 
   <footer>
-    <span>Created by <a href="https://github.com/engineering87">Francesco Del Re</a>. Code under Apache-2.0, results under CC BY 4.0. Provided as is, without warranty; not financial, legal, or security advice. <a href="https://github.com/engineering87/bitcoin-hygiene-observatory/blob/main/DISCLAIMER.md">Disclaimer and terms of use</a>.</span>
+    <span>Created by <a href="https://github.com/engineering87">Francesco Del Re</a>. Code under Apache-2.0, results under CC BY 4.0. Provided as is, without warranty; not financial, legal, or security advice. <a href="docs/DISCLAIMER/">Disclaimer and terms of use</a>.</span>
     <span><a href="https://github.com/engineering87/bitcoin-hygiene-observatory/security/advisories/new">Report a vulnerability</a></span>
   </footer>
 </div>

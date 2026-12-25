@@ -4,7 +4,7 @@ This document states how the Bitcoin Hygiene Observatory produces its numbers, s
 
 ## Data source
 
-All data comes from a fully validating, unpruned Bitcoin Core node through JSON-RPC (`getblock` with verbosity 3, which includes the spent output of every input). The node validates every block itself; the Observatory trusts no third party data provider. A scan covers confirmed blocks only, from the first scanned height to a margin of confirmations below the tip (six by default). Mempool and unconfirmed transactions are out of scope.
+All data comes from a fully validating, unpruned Bitcoin Core node through JSON-RPC (`getblock` with verbosity 3, which includes the spent output of every input). The node validates every block itself; the Observatory trusts no third-party data provider. A scan covers confirmed blocks only, from the first scanned height to a margin of confirmations below the tip (six by default). Mempool and unconfirmed transactions are out of scope.
 
 ## Units of analysis
 
@@ -34,7 +34,7 @@ Every rule is a deterministic query over the census database; definitions, condi
 
 ## Signature and script hygiene
 
-Beyond the rules, the report describes the population. Nonce commitment grinding compares the leading zero bits of every `r` and `R` with what a uniform nonce produces; an excess shows signers searching for short commitments, and is a population signal, not a finding about any key. Multisig composition counts threshold policies by where they were revealed (bare, P2SH, P2WSH, tapscript) and flags uncompressed, duplicate, and invalid keys. Special outputs count anchors, outputs in the P2MR format of the draft BIP-360 (witness version 2, 32 byte program), other outputs to unassigned witness versions (all spendable by anyone today), and invalid version 0 programs (spendable by no one).
+Beyond the rules, the report describes the population. Nonce commitment grinding compares the leading zero bits of every `r` and `R` with what a uniform nonce produces; an excess shows signers searching for short commitments, and is a population signal, not a finding about any key. Multisig composition counts threshold policies by where they were revealed (bare, P2SH, P2WSH, tapscript) and flags uncompressed, duplicate, and invalid keys. Special outputs count anchors, outputs in the P2MR format of the draft BIP-360 (witness version 2, 32-byte program), other outputs to unassigned witness versions (all spendable by anyone today), and invalid version 0 programs (spendable by no one).
 
 ## Quantum exposure
 

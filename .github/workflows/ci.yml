@@ -14,6 +14,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  docs:
+    # Builds the documentation site in strict mode: a broken link between
+    # documents, or to a file that does not exist, fails the build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install ".[docs]"
+      - run: python scripts/build_docs.py --site _docs
+
   lint:
     runs-on: ubuntu-latest
     steps:

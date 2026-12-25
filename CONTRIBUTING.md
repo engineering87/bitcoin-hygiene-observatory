@@ -21,6 +21,15 @@ ruff format --check .
 mypy
 ```
 
+To preview the documentation site, which CI builds in strict mode:
+
+```bash
+pip install -e ".[docs]"
+python scripts/build_docs.py --site _docs     # then open _docs/index.html
+```
+
+Edit the Markdown files in place (README.md, `docs/`, and the policy files); the script copies them for the site. A new file in `docs/` must be added to `PAGES` in `scripts/build_docs.py` and to `nav` in `mkdocs.yml`; a test checks both.
+
 The test suite includes property-based fuzzing of the parsers (Hypothesis) and a 90% coverage gate. `scripts/capture_fixtures.py` stores real mainnet blocks from your node under `tests/fixtures/mainnet/`; the fixture tests run whenever such files exist.
 
 ## Adding a rule

@@ -1,0 +1,27 @@
+/* Documentation site colors, from the logo: navy #0E1A2B, sky #5FB3F6, amber #F2A33A. */
+:root,
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #0e1a2b;
+  --md-primary-fg-color--light: #1c2e47;
+  --md-primary-fg-color--dark: #08111d;
+  --md-primary-bg-color: #e8eef5;
+  --md-accent-fg-color: #c77a12;
+  --md-typeset-a-color: #1f6fb2;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #0e1a2b;
+  --md-primary-bg-color: #e8eef5;
+  --md-accent-fg-color: #f2a33a;
+  --md-typeset-a-color: #5fb3f6;
+  --md-default-bg-color: #0b1522;
+}
+
+/* The README header is centered HTML for GitHub; keep its badges on one block. */
+.md-typeset p[align="center"] {
+  text-align: center;
+}
+.md-typeset p[align="center"] img {
+  display: inline-block;
+  margin: 2px;
+}

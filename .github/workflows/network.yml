@@ -103,13 +103,22 @@ jobs:
             ${{ env.WORK }}/node/${{ env.NETWORK }}/debug.log
           if-no-files-found: ignore
           retention-days: 30
-      # Optional: one push message when the job ends. The secret reaches this
-      # step only; without it the step does nothing.
+
+  # Optional: one push message when the test ends. The topic lives in the
+  # "notify" environment, which admits runs from the default branch only, so a
+  # workflow pushed to another branch cannot read it. Without the secret, or
+  # without the environment, this job does nothing.
+  notify:
+    needs: network
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: notify
+    steps:
       - name: Notify
-        if: always()
         env:
           NTFY_URL: ${{ secrets.BHO_NOTIFY_URL }}
-          STATUS: ${{ job.status }}
+          STATUS: ${{ needs.network.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$NTFY_URL" ]; then exit 0; fi

@@ -26,6 +26,7 @@
 
 <p align="center">
   <a href="https://engineering87.github.io/bitcoin-hygiene-observatory/">Website</a> ·
+  <a href="https://engineering87.github.io/bitcoin-hygiene-observatory/docs/">Documentation</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-it-measures">What it measures</a> ·
   <a href="docs/methodology.md">Methodology</a> ·
@@ -55,12 +56,12 @@ The project measures the health of the ecosystem without attacking it: the code 
 - **Nonce hygiene.** Repeated ECDSA and Schnorr nonces under one key, across keys, and across schemes, plus nonces equal to publicly known values that reveal a key from a single signature.
 - **Signature and key practices.** High-S, low-R, non-strict DER, unsafe and non-standard sighash types, uncompressed keys, key reuse, trivially weak keys, and keys that are not valid curve points.
 - **Quantum exposure census.** Unspent value behind public keys that are already visible on chain, split by mechanism, output class, value range, and creation year, as a share of tracked value and of issued supply.
-- **Statistics, not anecdotes.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
+- **Statistics with denominators.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
 - **Population hygiene.** Grinding of nonce commitments against a uniform nonce, multisig policies and their key hygiene, anchor and future witness outputs, mining rewards exposed when paid, how long value stays exposed before it moves, and dust that is unlikely ever to migrate.
-- **Built for a full history.** Parallel decoding, batched writes that keep short-lived outputs in memory, a cache sized to the machine, compact storage (about 190 bytes per signature before indexes, measured on testnet4), progress lines that show where the time goes, resumable runs, retries, and reorg protection. The [runbook](docs/mainnet-runbook.md) explains what limits speed and how to size memory and disk.
+- **Scales to a full history.** Parallel decoding, batched writes that keep short-lived outputs in memory, a cache sized to the machine, compact storage (about 190 bytes per signature before indexes, measured on testnet4), progress lines that show where the time goes, resumable runs, retries, and reorg protection. The [runbook](docs/mainnet-runbook.md) explains what limits speed and how to size memory and disk.
 - **Verifiable numbers.** `bho verify` cross-checks the census against figures the node computes itself (`getchaintxstats`, `gettxoutsetinfo`), and every published bundle records the result.
 - **Reproducible publication.** `bho export` writes redacted, checksummed result bundles; `bho site` turns them into a static dashboard; `bho diff` compares two runs.
-- **Engineered for trust.** Zero runtime dependencies, mypy strict, property-based fuzzing of every parser, 90% coverage gate, a regtest smoke test against Bitcoin Core, a weekly end to end run on the public testnet4 network with real wallets, report invariants checked on every run, a browser check of the dashboard, CodeQL, OpenSSF Scorecard, and signed build provenance for releases and container images.
+- **Tested and auditable.** Zero runtime dependencies, mypy strict, property-based fuzzing of every parser, 90% coverage gate, a regtest smoke test against Bitcoin Core, a weekly end-to-end run on the public testnet4 network with real wallets, report invariants checked on every run, a browser check of the dashboard, CodeQL, OpenSSF Scorecard, and signed build provenance for releases and container images.
 
 ## Why
 
@@ -92,7 +93,7 @@ bho verify --db census.sqlite
 bho export --db census.sqlite --node-info --out results/main-0-930000-2027-01-15
 ```
 
-The scan starts at genesis, stops six blocks below the tip, and resumes where it stopped. For a mainnet run follow the [runbook](docs/mainnet-runbook.md): node configuration, the regtest smoke test, a one year pilot, and disk and time estimates.
+The scan starts at genesis, stops six blocks below the tip, and resumes where it stopped. For a mainnet run follow the [runbook](docs/mainnet-runbook.md): node configuration, the regtest smoke test, a one-year pilot, and disk and time estimates.
 
 A session looks like this:
 
@@ -101,7 +102,6 @@ A session looks like this:
 </p>
 
 <p align="center"><sub>Real output of <code>bho</code> on the synthetic chain of <code>scripts/demo_site.py</code>, not observations of any network; <code>scripts/readme_terminal.py</code> rebuilds the image. Published runs are on the <a href="https://engineering87.github.io/bitcoin-hygiene-observatory/">results dashboard</a>.</sub></p>
-
 
 | Command | Purpose |
 | --- | --- |
@@ -239,7 +239,7 @@ flowchart LR
 ## Roadmap
 
 - Captured mainnet fixtures for historical transactions in the test suite (the capture script is ready).
-- UTXO snapshot ingestion (`dumptxoutset`) for an exposure census without a full history scan.
+- UTXO snapshot ingestion (`dumptxoutset`) for an exposure census without a full-history scan.
 - A follow mode with manual pruning, so that the node does not need to keep the full chain.
 - A raw block file reader for faster scans.
 - Periodic reference results with pinned tool and node versions.

@@ -27,3 +27,5 @@ dist/
 .coverage
 .hypothesis/
 /screenshots/
+# Local preview of the documentation site.
+/_docs/

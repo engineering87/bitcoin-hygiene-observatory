@@ -1,0 +1,79 @@
+# Documentation site, published under /docs/ of the GitHub Pages site.
+# Built by scripts/build_docs.py, which copies the Markdown files of the
+# repository into docs_dir with their links rewritten; edit the files in the
+# repository, not the copies.
+site_name: Bitcoin Hygiene Observatory
+site_description: An open, explainable census of key and signature hygiene and quantum exposure on the Bitcoin blockchain.
+site_url: https://engineering87.github.io/bitcoin-hygiene-observatory/docs/
+repo_url: https://github.com/engineering87/bitcoin-hygiene-observatory
+repo_name: engineering87/bitcoin-hygiene-observatory
+edit_uri: ""
+copyright: Code under Apache-2.0, results under CC BY 4.0. Provided as is, without warranty.
+docs_dir: build/docs-src
+
+theme:
+  name: material
+  # No fonts from Google: readers' browsers contact no third party.
+  font: false
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark theme
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light theme
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+extra_css:
+  - stylesheets/site.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+  - pymdownx.details
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Overview: index.md
+  - Using it:
+      - Mainnet runbook: mainnet-runbook.md
+      - Sample report: sample-report.md
+      - Report schema: report-schema.md
+  - How it works:
+      - Methodology: methodology.md
+      - Rules: rules.md
+      - Quantum analysis: quantum-analysis.md
+      - Validation: validation.md
+  - Policies:
+      - Ethics: ETHICS.md
+      - Disclaimer: DISCLAIMER.md
+      - Security: SECURITY.md
+      - Contributing: CONTRIBUTING.md
+      - Code of conduct: CODE_OF_CONDUCT.md
+  - Changelog: CHANGELOG.md

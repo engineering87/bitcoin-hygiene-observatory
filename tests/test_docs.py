@@ -66,8 +66,10 @@ def test_disclaimer_is_linked_and_matches_the_licenses():
     assert "Section 7 of the Apache License 2.0" in disclaimer
     assert "Section 8 of the Apache License 2.0" in disclaimer
     assert "Section 5 of the Creative Commons Attribution 4.0" in disclaimer
-    for name in ("README.md", "ETHICS.md", "results/LICENSE.md", "website/index.html"):
+    for name in ("README.md", "ETHICS.md", "results/LICENSE.md"):
         assert "DISCLAIMER.md" in _read(name), name
+    # The website links to the disclaimer page of the documentation site.
+    assert 'href="docs/DISCLAIMER/"' in _read("website/index.html")
     assert "DISCLAIMER.md" in _read("MANIFEST.in")
 
 

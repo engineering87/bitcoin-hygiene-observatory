@@ -141,7 +141,7 @@ Outputs locked to invalid keys (KH-KEY-004) are excluded, because they are burne
 - by mechanism: exposed by design (P2PK, bare multisig, Taproot) or exposed because a key or script was revealed by an earlier or later spend;
 - by output class, by value range, and by the year the output was created;
 - distinct exposed keys or scripts;
-- hash protected value (tracked, unspent, not exposed) for comparison;
+- hash-protected value (tracked, unspent, not exposed) for comparison;
 - share of tracked unspent value and share of issued supply. Issued supply is the exact block subsidy schedule through the last scanned height, an upper bound on spendable supply.
 
 **Blind spots:** outputs created before the first scanned height, and key hash outputs whose key was revealed only inside a script. The figure is a lower bound.

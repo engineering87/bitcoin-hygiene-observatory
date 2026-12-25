@@ -48,6 +48,12 @@ dev = [
     "build>=1.2",
     "pre-commit>=3.7",
 ]
+# The documentation site (scripts/build_docs.py). MkDocs 2 drops the theme
+# and plugin system Material relies on, so both stay on their 1.x and 9.x lines.
+docs = [
+    "mkdocs>=1.6,<2",
+    "mkdocs-material>=9.5,<10",
+]
 
 [project.scripts]
 bho = "bho.cli:main"

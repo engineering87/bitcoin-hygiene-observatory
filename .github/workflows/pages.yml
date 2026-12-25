@@ -1,7 +1,8 @@
 name: Results site
 
-# Publishes the project website (website/) at the site root and the results
-# dashboard built from the bundles in results/ under /results/.
+# Publishes the project website (website/) at the site root, the results
+# dashboard built from the bundles in results/ under /results/, and the
+# documentation (README.md, docs/, and the policy files) under /docs/.
 # One-time setup: Settings > Pages > Source: GitHub Actions.
 
 on:
@@ -12,6 +13,10 @@ on:
       - "assets/**"
       - "results/**"
       - "src/bho/site.py"
+      - "docs/**"
+      - "*.md"
+      - "mkdocs.yml"
+      - "scripts/build_docs.py"
   workflow_dispatch:
 
 permissions:
@@ -32,13 +37,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install .
+      - run: pip install ".[docs]"
       - name: Assemble the website
         run: |
           mkdir -p _site
           cp -r website/. _site/
           cp assets/logo.svg assets/social-preview.png _site/
           bho site --results results --out _site/results
+          python scripts/build_docs.py --site _site/docs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,6 +1,6 @@
 # Mainnet runbook
 
-This runbook takes a run from an empty machine to a full history report. Throughput and size figures come from a measured testnet4 run and are projected to mainnet; no mainnet run has been measured yet. The pilot in step 4 replaces them with your own numbers.
+This runbook takes a run from an empty machine to a full-history report. Throughput and size figures come from a measured testnet4 run and are projected to mainnet; no mainnet run has been measured yet. The pilot in step 4 replaces them with your own numbers.
 
 ## 1. Hardware
 
@@ -13,7 +13,7 @@ This runbook takes a run from an empty machine to a full history report. Through
 
 ### Speed
 
-Measured on testnet4 to height 100000 with the progress breakdown (section 5): in the heavy part of the chain the single writer spent about half its time waiting for the workers and half writing. The workers spent 0.6 to 1.3 s decoding a full block against 0.1 s of RPC, half of it on checking that keys are points on the curve, which each worker now caches. The writer spent two thirds of its time committing batches: inserting the outputs still unspent at the end of a batch into the outputs table and its key index. Lookups of spent outputs on disk took less than a sixth. Four settings shorten the scan:
+Measured on testnet4 to height 100000 with the progress breakdown (section 5). In a first run, the single writer spent about half its time waiting for the workers, which took 0.6 to 1.3 s to decode a full block against 0.1 s of RPC; half of the decoding went into checking that keys are points on the curve. Each worker now caches those checks, and with batches of 500 blocks decoding fell to about 0.35 s per block and the scan from 2 h 24 min to 1 h 40 min. The writer is now the limit: it spends about 85% of its time writing, most of it committing batches, that is, inserting the outputs still unspent at the end of a batch into the outputs table and its key index. Four settings shorten the scan:
 
 - **Batches.** `bho scan` writes `--batch-blocks` blocks (default 500) in one transaction and keeps the outputs they create in memory, so an output created and spent within a batch never reaches the disk, and survivors are written in key order. On a synthetic database of 4 million outputs this cut the cost per block from 334 ms to 127 ms when 40% of spends hit recent outputs, and from 729 ms to 147 ms at 20%. Raising the batch from 100 to 500 blocks cut it by a further 12 to 20% (98 against 115 ms at 40%, 80 against 91 ms at 60%), while a less frequent WAL checkpoint made no measurable difference. Ctrl+C, SIGTERM, and a stop for low disk commit every completed block first; a crash or a power loss loses at most the open batch, which the next scan writes again. `--output-cache-mb` (default 1024) caps the memory of a batch.
 - **Workers.** Decoding is pure Python and runs in parallel, so with 8 vCPUs use 6 to 7 workers; Bitcoin Core and the writer need a core each.
@@ -98,7 +98,7 @@ bho scan --db /data/census.sqlite --workers 4 --watch-disk ~/.bitcoin 2>&1 | tee
 - The scan starts at genesis on a new database and stops six blocks below the tip.
 - Ctrl+C, SIGTERM, or a low disk stop commits every completed block; a crash or a power loss loses at most the open batch (`--batch-blocks`, 500 by default). Run the same command again to resume.
 - Node restarts and timeouts are retried automatically with backoff (up to about 8 minutes per call). With cookie authentication, the new cookie that a restarted node writes is read again, so restarting `bitcoind` (for example after lowering `dbcache`) does not stop the scan.
-- Measured on testnet4 (heights 0 to 100000, 29.4 million signatures, 4 workers on a 4 vCPU GitHub runner, batches of 100 blocks, schema 9): the scan took 2 h 24 min. It ran at about 18,000 signatures per second while the database was under 1 GB and at 2,000 to 4,500 once it passed 1.5 GB. The database was 5.66 GB at the end of the scan (about 190 bytes per signature, including the unspent output and key hash tables) and 7.8 GB with the report indexes; verify took 21 seconds, the indexes 12 minutes, and every report 6.5 minutes. In the heavy part of the chain the writer spent about half its time waiting for workers, whose decoding took 0.6 to 1.3 s per block against 0.1 s of RPC, and the other half writing, two thirds of it in batch commits. Half of the decoding went into checking that keys are points on the curve, which a per-worker cache of recent answers now spares for keys seen before.
+- Measured on testnet4 (heights 0 to 100000, 29.4 million signatures, 4 workers on a 4-vCPU GitHub runner, schema 9): with the defaults the scan took 1 h 40 min, verify 43 seconds, the index build 14 minutes, and the reports and the export about 8 minutes. The database was 5.66 GB at the end of the scan (about 190 bytes per signature, including the unspent output and key hash tables) and 7.8 GB with the report indexes. The scan ran at about 18,000 signatures per second while the database was under 1 GB and slowed to a few thousand once it passed 1.5 GB, when lookups start to miss memory.
 - Projected for mainnet from that rate: with 2.5 to 3.5 billion signatures, two to three weeks with four workers, and roughly 500 to 700 GB before indexes and 700 GB to 1 TB with them (the indexes added about 40% on testnet4). These are projections from a test network; the pilot gives the real numbers for your machine. More vCPUs and workers shorten the scan if the node keeps up with the requests.
 - Early blocks are tiny, so the progress rate falls as the scan reaches recent years.
 
@@ -133,7 +133,7 @@ bho report --db /data/census.sqlite --format csv --output yearly.csv
 
 The first report after a scan builds the indexes, which takes hours on a full chain and needs temporary space in `SQLITE_TMPDIR`. Later reports reuse them. A new scan drops the indexes again, so finish scanning before reporting.
 
-Building a report reads the signatures table about six times (rare signatures copied once into a temporary table, one aggregate pass for frequent flags, the per-block series, key usage, nonce groups, and uncompressed keys), so on a full chain one build takes hours, like the indexes. The result is kept in the database until the next block is written: the other formats and `bho export` reuse it within seconds, as long as the evidence mode and `--max-evidence` match. `--no-cache` forces a rebuild. On testnet4 at 100,000 blocks the earlier design read the table about twenty times per report, and six reports did not finish within the six hour limit of the network test; the current design builds all of them in about 6.5 minutes, after a 12 minute index build.
+Building a report reads the signatures table about six times (rare signatures copied once into a temporary table, one aggregate pass for frequent flags, the per-block series, key usage, nonce groups, and uncompressed keys), so on a full chain one build takes hours, like the indexes. The result is kept in the database until the next block is written: the other formats and `bho export` reuse it within seconds, as long as the evidence mode and `--max-evidence` match. `--no-cache` forces a rebuild. On testnet4 at 100,000 blocks the earlier design read the table about twenty times per report, and six reports did not finish within the six-hour limit of the network test; the current design builds all of them in minutes, after an index build of about a quarter of an hour.
 
 ## 8. Publishing
 
@@ -196,7 +196,7 @@ BHO_WORKERS=4 BHO_WATCH_DISK=~/.bitcoin bash scripts/run_census.sh 2>&1 | tee -a
 
 Notifications report events; they cannot report a machine that stopped without a word (power loss, a deleted VM). Check the log or `bho status` if the daily progress message does not arrive.
 
-To get one message when the public network test in GitHub Actions ends, with its status and a link to the run, add a repository secret named `BHO_NOTIFY_URL`; without it the workflow sends nothing.
+To get one message when the public network test in GitHub Actions ends, with its status and a link to the run, create an environment named `notify` (Settings, Environments) whose deployment branches are limited to the default branch, and add `BHO_NOTIFY_URL` as a secret of that environment, not of the repository. A collaborator with write access can push a workflow to any other branch, and a repository secret would reach it; an environment secret limited to the default branch does not. Without the environment or the secret, the workflow sends nothing.
 
 ## 12. Containers and cloud virtual machines
 
