@@ -91,10 +91,11 @@ getent group bho >/dev/null || groupadd --system bho
 id bho >/dev/null 2>&1 || useradd --system --gid bho --home-dir /var/lib/bho --create-home \
   --shell /bin/bash bho
 # bho reads the node's RPC cookie through the bitcoin group, and so does the
-# admin user who ran this script (for the fixture tests and bitcoin-cli).
+# admin user who ran this script (for the fixture tests and bitcoin-cli),
+# who also joins the bho group to copy the results off the machine.
 usermod -a -G bitcoin bho
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
-  usermod -a -G bitcoin "$SUDO_USER"
+  usermod -a -G bitcoin,bho "$SUDO_USER"
 fi
 
 disk_device() {

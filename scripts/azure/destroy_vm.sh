@@ -27,7 +27,17 @@ run() {
   fi
 }
 
-exists() { az "$@" >/dev/null 2>&1; }
+exists() {
+  # az exits with 3 when a resource does not exist. Any other failure (no
+  # permission, no network) must not read as "already deleted".
+  local code=0
+  az "$@" >/dev/null 2>&1 || code=$?
+  case "$code" in
+    0) return 0 ;;
+    3) return 1 ;;
+    *) echo "cannot check: az $* failed with exit code $code; nothing more was done" >&2; exit 1 ;;
+  esac
+}
 
 command -v az >/dev/null || { echo "the Azure CLI (az) is not installed" >&2; exit 2; }
 az account show --query name -o tsv >/dev/null || { echo "run az login first" >&2; exit 2; }

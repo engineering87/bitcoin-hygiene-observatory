@@ -246,3 +246,24 @@ def test_genesis_outputs_are_not_tracked():
     assert extract_block(genesis).transactions == 1
     later = {**genesis, "previousblockhash": "bb" * 32}
     assert len(extract_block(later).outputs) == 1
+
+
+def test_unchecked_taproot_spends_cannot_forge_findings():
+    """Nothing checks the stack when the leaf version is unknown or OP_SUCCESS is present."""
+    out_key, victim = xonly(40), xonly(61)
+    check = push(victim) + b"\xac"
+    cases = {
+        "unknown leaf version": (check, b"\xc2" + bytes(32)),
+        "OP_SUCCESS": (check + b"\x50", b"\xc0" + bytes(32)),
+    }
+    for name, (script, control) in cases.items():
+        spends = [
+            vin(PREV, i, p2tr_script(out_key), witness=[schnorr_like(950, i + 1), script, control])
+            for i in range(2)
+        ]
+        assert extract_transaction(tx("f", spends, []), 1).signatures == [], name
+    # The parity bit of the control byte is not part of the version.
+    odd = vin(
+        PREV, 0, p2tr_script(out_key), witness=[schnorr_like(950, 1), check, b"\xc1" + bytes(32)]
+    )
+    assert extract_transaction(tx("f", [odd], []), 1).signatures[0].pubkey == victim

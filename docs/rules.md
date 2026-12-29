@@ -8,8 +8,8 @@ All rules run over the SQLite database built by `bho scan`. The relevant tables 
 - `outputs`: unspent tracked outputs (P2PK, bare multisig, P2TR, P2PKH, P2WPKH, P2SH, P2WSH) with value, creation height, flags (invalid key, trivial key, coinbase), and an `exposed` flag maintained during the scan. Spent outputs are deleted.
 - `input_coverage`: per block and spent output class, the number of inputs, how many yielded at least one signature, and the value they spent.
 - `exposure_totals`, `exposure_flows`, `exposure_snapshots`, `output_creation`: running exposure totals, what changed them in each block, month-end snapshots, and new outputs per block and class. They feed the quantum readiness statistics (`docs/quantum-analysis.md`).
-- `revealed_key_hashes`: key hashes whose public key became visible through a P2PKH, P2WPKH, or P2SH-P2WPKH spend.
-- `revealed_script_hashes`: P2SH and P2WSH script hashes whose revealed script contains public keys.
+- `revealed_key_hashes`: hashes of public keys that became visible anywhere on chain: in an output, in a spend, or in a revealed script.
+- `revealed_script_hashes`: P2SH and P2WSH script hashes whose revealed script contains public keys, and the P2SH-P2WPKH script hashes of visible keys.
 
 Keys are digested by their x coordinate, so the compressed, uncompressed, and x-only (BIP340) encodings of one key are the same key. Digests are BLAKE2b with 12 bytes for nonces and keys and 8 bytes for `s`. Comparing digests instead of raw values changes no result in practice: at mainnet scale the chance of any accidental collision is far below one in a billion.
 
@@ -35,7 +35,7 @@ ECDSA `r` is the x coordinate of `kG` reduced modulo `n`, and the BIP340 `R` val
 
 **Condition:** a nonce group has at least two distinct normalized `s` values, contains at least one signature without an attributed key (multisig or script path), and is not already reported by KH-NR-001 or KH-NR-002.
 
-**False positives:** in Taproot script paths whose leaf does not start with its signature checks, stack items of 64 or 65 bytes are treated as signatures only when the tapscript contains signature checking opcodes, and at most as many items as there are such opcodes. Data pushes that happen to have that shape can still enter the index.
+**False positives:** signatures without a key are recognized by their shape, in scripts that contain signature checking opcodes. In P2SH, P2WSH, and bare multisig spends these are strictly encoded DER items; in the few Taproot script paths whose run cannot be followed, items of 64 or 65 bytes, at most as many as there are such opcodes. Data pushed on purpose in that shape can still enter the index. Taproot spends that are valid without any check (a leaf version other than tapscript, or an `OP_SUCCESS` opcode) are skipped, so nobody can forge a finding under another key.
 
 ### KH-NR-004: Signature with a publicly known nonce (critical)
 
@@ -144,4 +144,4 @@ Outputs locked to invalid keys (KH-KEY-004) are excluded, because they are burne
 - hash-protected value (tracked, unspent, not exposed) for comparison;
 - share of tracked unspent value and share of issued supply. Issued supply is the exact block subsidy schedule through the last scanned height, an upper bound on spendable supply.
 
-**Blind spots:** outputs created before the first scanned height, and key hash outputs whose key was revealed only inside a script. The figure is a lower bound.
+**Blind spots:** outputs created before the first scanned height, outputs to the uncompressed form of a key seen only compressed or x-only, and outputs to single-key P2SH or P2WSH scripts of a key revealed elsewhere. The figure is a lower bound.

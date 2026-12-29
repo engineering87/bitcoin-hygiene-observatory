@@ -111,20 +111,29 @@ class RpcClient:
             data=payload,
             headers={"Content-Type": "application/json", "Authorization": self._auth},
         )
+        status = 200
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 body = response.read()
         except urllib.error.HTTPError as exc:
-            body = exc.read()
             if exc.code == 401:
                 self._reread_cookie(method)
-            if exc.code >= 500 and not body:
-                raise _Transient(f"{method}: HTTP {exc.code}") from exc
-            if not body:
-                raise RpcError(f"{method}: HTTP {exc.code}") from exc
+            status = exc.code
+            try:
+                body = exc.read()
+            except (http.client.HTTPException, OSError):
+                body = b""
         except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             raise _Transient(f"{method}: cannot reach node at {self.url}: {exc}") from exc
-        decoded = json.loads(body, parse_float=Decimal)
+        try:
+            decoded = json.loads(body, parse_float=Decimal)
+        except ValueError as exc:
+            # Not a JSON-RPC answer. A busy node says "Work queue depth
+            # exceeded" in plain text with a 503, and one that is shutting
+            # down may send an empty body: both pass.
+            if status >= 500:
+                raise _Transient(f"{method}: HTTP {status}") from exc
+            raise RpcError(f"{method}: HTTP {status}, not a JSON-RPC answer") from exc
         error = decoded.get("error")
         if error:
             if isinstance(error, dict) and error.get("code") in TRANSIENT_RPC_CODES:

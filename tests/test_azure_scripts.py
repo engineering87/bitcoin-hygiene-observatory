@@ -398,3 +398,13 @@ def test_destroy_needs_explicit_names(tmp_path, name):
     done = run("destroy_vm.sh", env)
     assert done.returncode != 0 and f"set {name}" in done.stderr
     assert not log.exists()
+
+
+def test_destroy_stops_when_azure_cannot_be_asked(tmp_path):
+    # A denied or failed lookup must not read as "already deleted".
+    env, log = fake_destroy_az(tmp_path, ["test-vm"])
+    az = tmp_path / "bin" / "az"
+    az.write_text(az.read_text().replace('*" show "*)', '*" show "*) exit 1'))
+    done = run("destroy_vm.sh", env)
+    assert done.returncode == 1 and "cannot check" in done.stderr
+    assert "nothing to delete" not in done.stdout and not _deletes(log)

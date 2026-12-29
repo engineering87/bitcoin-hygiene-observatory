@@ -1132,21 +1132,7 @@ def export_bundle(store: Store, out_dir: str, node: Any = None) -> dict[str, Any
     target = Path(out_dir)
     if target.exists() and any(target.iterdir()):
         raise RuntimeError(f"output folder {out_dir} is not empty")
-    target.mkdir(parents=True, exist_ok=True)
-
-    report = build_report(store, evidence="redacted")
-    contents = {
-        "report.md": render_markdown(report),
-        "report.json": json.dumps(report, indent=2) + "\n",
-        "yearly.csv": render_csv(report, "year"),
-        "monthly.csv": render_csv(report, "month"),
-    }
-    files = {}
-    for name in BUNDLE_FILES:
-        data = contents[name].encode("utf-8")
-        (target / name).write_bytes(data)
-        files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
-
+    # Ask the node first: if it does not answer, no half-written folder is left.
     node_info = None
     verification = None
     if node is not None:
@@ -1161,6 +1147,21 @@ def export_bundle(store: Store, out_dir: str, node: Any = None) -> dict[str, Any
             "tip_height": chain.get("blocks"),
         }
         verification = run_checks(store, node)
+
+    report = build_report(store, evidence="redacted")
+    target.mkdir(parents=True, exist_ok=True)
+    contents = {
+        "report.md": render_markdown(report),
+        "report.json": json.dumps(report, indent=2) + "\n",
+        "yearly.csv": render_csv(report, "year"),
+        "monthly.csv": render_csv(report, "month"),
+    }
+    files = {}
+    for name in BUNDLE_FILES:
+        data = contents[name].encode("utf-8")
+        (target / name).write_bytes(data)
+        files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+
     manifest = {
         "bundle_format": "1",
         "tool": report["tool"],

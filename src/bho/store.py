@@ -13,8 +13,9 @@ The schema is sized for a full mainnet history (billions of signatures):
 - secondary indexes are built once, after scanning (``ensure_indexes``),
   which is much faster than maintaining them during bulk inserts.
 
-Each block is written in a single transaction together with its entry in
-``scanned_blocks``, so an interrupted scan resumes without double counting.
+Blocks are written in transactions of ``batch_blocks``, each block together
+with its entry in ``scanned_blocks``, so an interrupted scan resumes without
+double counting.
 """
 
 from __future__ import annotations
@@ -756,179 +757,172 @@ class Store:
             seconds[phase] += now - mark
             mark = now
 
-        if True:  # keeps the block body at its original indentation
-            self._snapshot_if_new_period(c, rows)
-            c.executemany(
-                "INSERT INTO signatures (height, tx_index, vin, sig_index, input_type, scheme, "
-                "sighash, flags, nonce, s_tag, key_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                rows.signatures,
-            )
-            lap("signatures")
-            for txid, n, height, value, cls, key, kid, flags in rows.outputs:
-                exposed = 0
-                cause = ""
-                if not flags & OUTPUT_INVALID_KEY:
-                    if cls in INHERENT_CLASSES:
-                        exposed, cause = 1, "created_by_design"
-                    elif self._is_revealed(c, cls, key):
-                        exposed, cause = 1, "created_reused"
-                outpoint = (txid, n)
-                if outpoint in self._pending or (
-                    flags & OUTPUT_COINBASE
-                    and c.execute(
-                        "SELECT 1 FROM outputs WHERE txid = ? AND n = ?", outpoint
-                    ).fetchone()
-                ):
-                    # Duplicate outpoint (BIP30): the first one stays. Only the
-                    # coinbase transactions of 2010 ever repeated a txid.
-                    continue
-                self._pending[outpoint] = [height, value, cls, key, kid, flags, exposed]
+        self._snapshot_if_new_period(c, rows)
+        c.executemany(
+            "INSERT INTO signatures (height, tx_index, vin, sig_index, input_type, scheme, "
+            "sighash, flags, nonce, s_tag, key_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows.signatures,
+        )
+        lap("signatures")
+        for txid, n, height, value, cls, key, kid, flags in rows.outputs:
+            exposed = 0
+            cause = ""
+            if not flags & OUTPUT_INVALID_KEY:
+                if cls in INHERENT_CLASSES:
+                    exposed, cause = 1, "created_by_design"
+                elif self._is_revealed(c, cls, key):
+                    exposed, cause = 1, "created_reused"
+            outpoint = (txid, n)
+            if outpoint in self._pending or (
+                flags & OUTPUT_COINBASE
+                and c.execute("SELECT 1 FROM outputs WHERE txid = ? AND n = ?", outpoint).fetchone()
+            ):
+                # Duplicate outpoint (BIP30): the first one stays. Only the
+                # coinbase transactions of 2010 ever repeated a txid.
+                continue
+            self._pending[outpoint] = [height, value, cls, key, kid, flags, exposed]
+            if key is not None:
+                self._pending_by_key.setdefault(key, set()).add(outpoint)
+            bump(created, cls, 4, 1, value, exposed, value * exposed)
+            bump(totals, (cls, exposed), 2, 1, value)
+            if flags & OUTPUT_COINBASE:
+                bump(coinbase, (cls, exposed), 2, 1, value)
+            if exposed:
+                bump(flows, cause, 2, 1, value)
+        lap("outputs")
+        for txid, n in sorted(rows.spends):
+            entry = self._pending.pop((txid, n), None)
+            if entry is not None:
+                self.write_stats.spends_memory += 1
+                born, value, cls, key, _, _, exposed = entry
                 if key is not None:
-                    self._pending_by_key.setdefault(key, set()).add(outpoint)
-                bump(created, cls, 4, 1, value, exposed, value * exposed)
-                bump(totals, (cls, exposed), 2, 1, value)
-                if flags & OUTPUT_COINBASE:
-                    bump(coinbase, (cls, exposed), 2, 1, value)
-                if exposed:
-                    bump(flows, cause, 2, 1, value)
-            lap("outputs")
-            for txid, n in sorted(rows.spends):
-                entry = self._pending.pop((txid, n), None)
-                if entry is not None:
-                    self.write_stats.spends_memory += 1
-                    born, value, cls, key, _, _, exposed = entry
-                    if key is not None:
-                        self._pending_by_key[key].discard((txid, n))
-                else:
-                    self.write_stats.spends_disk += 1
-                    gone = c.execute(
-                        "DELETE FROM outputs WHERE txid = ? AND n = ? "
-                        "RETURNING cls, value_sats, exposed, height, key",
-                        (txid, n),
-                    ).fetchone()
-                    if gone is None:
-                        continue
-                    cls, value, exposed, born, key = gone
-                bump(totals, (cls, exposed), 2, -1, -value)
-                bump(ages, ("age", cls, age_bucket(rows.height - born)), 2, 1, value)
-                if exposed:
-                    bump(flows, "spent_exposed", 2, 1, value)
-                    since = max(born, self._first_reveal(c, cls, key) or born)
-                    bump(ages, ("exposed", cls, age_bucket(rows.height - since)), 2, 1, value)
-            for txid, n, kind, value in rows.special_created:
-                cur = c.execute(
-                    "INSERT OR IGNORE INTO special_outputs (txid, n, height, kind, value_sats) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (txid, n, rows.height, kind, value),
-                )
-                if cur.rowcount == 1:
-                    bump(special, kind, 4, 1, value, 0, 0)
-            for txid, n in rows.special_spent:
+                    self._pending_by_key[key].discard((txid, n))
+            else:
+                self.write_stats.spends_disk += 1
                 gone = c.execute(
-                    "DELETE FROM special_outputs WHERE txid = ? AND n = ? "
-                    "RETURNING kind, value_sats",
+                    "DELETE FROM outputs WHERE txid = ? AND n = ? "
+                    "RETURNING cls, value_sats, exposed, height, key",
                     (txid, n),
                 ).fetchone()
-                if gone is not None:
-                    bump(special, gone[0], 4, 0, 0, 1, gone[1])
-            lap("spends")
-            for table, column, classes, hashes in (
-                ("revealed_key_hashes", "key_hash", KEY_HASH_CLASSES, rows.revealed_key_hashes),
-                (
-                    "revealed_script_hashes",
-                    "script_hash",
-                    SCRIPT_HASH_CLASSES,
-                    rows.revealed_script_hashes,
-                ),
-            ):
-                placeholders = ", ".join("?" for _ in classes)
-                for h, kid in hashes:
-                    cur = c.execute(
-                        f"INSERT OR IGNORE INTO {table} ({column}, first_height, key_id) "
-                        "VALUES (?, ?, ?)",
-                        (h, rows.height, kid),
-                    )
-                    if cur.rowcount != 1:
-                        if kid is not None:
-                            c.execute(
-                                f"UPDATE {table} SET key_id = ? WHERE {column} = ? "
-                                "AND key_id IS NULL",
-                                (kid, h),
-                            )
-                        continue
-                    newly = c.execute(
-                        "UPDATE outputs SET exposed = 1 WHERE key = ? AND exposed = 0 "
-                        f"AND (flags & 1) = 0 AND cls IN ({placeholders}) "
-                        "RETURNING cls, value_sats",
-                        (h, *classes),
-                    ).fetchall()
-                    for outpoint in self._pending_by_key.get(h, ()):
-                        entry = self._pending[outpoint]
-                        if entry[6] == 0 and not entry[5] & 1 and entry[2] in classes:
-                            entry[6] = 1
-                            newly.append((entry[2], entry[1]))
-                    for cls, value in newly:
-                        bump(totals, (cls, 0), 2, -1, -value)
-                        bump(totals, (cls, 1), 2, 1, value)
-                        bump(flows, "revealed", 2, 1, value)
-            lap("reveals")
-            c.executemany(
-                "INSERT INTO exposure_totals (cls, exposed, outputs, value_sats) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT (cls, exposed) DO UPDATE SET "
-                "outputs = outputs + excluded.outputs, "
-                "value_sats = value_sats + excluded.value_sats",
-                [(cls, exp, n, v) for (cls, exp), (n, v) in totals.items()],
-            )
-            c.executemany(
-                "INSERT INTO exposure_flows (height, cause, outputs, value_sats) "
-                "VALUES (?, ?, ?, ?)",
-                [(rows.height, cause, n, v) for cause, (n, v) in flows.items()],
-            )
-            c.executemany(
-                "INSERT INTO output_creation (height, cls, outputs, value_sats, exposed_outputs, "
-                "exposed_value_sats) VALUES (?, ?, ?, ?, ?, ?)",
-                [(rows.height, cls, *vals) for cls, vals in created.items()],
-            )
-            c.executemany(
-                "INSERT INTO input_coverage (height, cls, inputs, signed, value_sats) "
+                if gone is None:
+                    continue
+                cls, value, exposed, born, key = gone
+            bump(totals, (cls, exposed), 2, -1, -value)
+            bump(ages, ("age", cls, age_bucket(rows.height - born)), 2, 1, value)
+            if exposed:
+                bump(flows, "spent_exposed", 2, 1, value)
+                since = max(born, self._first_reveal(c, cls, key) or born)
+                bump(ages, ("exposed", cls, age_bucket(rows.height - since)), 2, 1, value)
+        for txid, n, kind, value in rows.special_created:
+            cur = c.execute(
+                "INSERT OR IGNORE INTO special_outputs (txid, n, height, kind, value_sats) "
                 "VALUES (?, ?, ?, ?, ?)",
-                rows.coverage,
+                (txid, n, rows.height, kind, value),
             )
-            c.executemany(
-                "INSERT INTO nonce_bits (height, scheme, zero_bits, signatures) "
-                "VALUES (?, ?, ?, ?)",
-                rows.nonce_bits,
-            )
-            c.executemany(
-                "INSERT INTO multisig (height, context, m, n, uncompressed, duplicate, invalid, "
-                "occurrences) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                rows.multisig,
-            )
-            c.executemany(
-                "INSERT INTO script_shapes (height, shape, inputs, signatures) VALUES (?, ?, ?, ?)",
-                rows.script_shapes,
-            )
-            c.executemany(
-                "INSERT INTO special_flows (height, kind, created, created_value, spent, "
-                "spent_value) VALUES (?, ?, ?, ?, ?, ?)",
-                [(rows.height, kind, *vals) for kind, vals in special.items()],
-            )
-            c.executemany(
-                "INSERT INTO coinbase_outputs (height, cls, exposed, outputs, value_sats) "
-                "VALUES (?, ?, ?, ?, ?)",
-                [(rows.height, cls, exp, *vals) for (cls, exp), vals in coinbase.items()],
-            )
-            c.executemany(
-                "INSERT INTO spend_age (height, measure, cls, bucket, outputs, value_sats) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                [(rows.height, *key, *vals) for key, vals in ages.items()],
-            )
-            c.execute(
-                "INSERT INTO scanned_blocks (height, hash, time, transactions, inputs) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (rows.height, rows.block_hash, rows.time, rows.transactions, rows.inputs),
-            )
-            lap("tables")
+            if cur.rowcount == 1:
+                bump(special, kind, 4, 1, value, 0, 0)
+        for txid, n in rows.special_spent:
+            gone = c.execute(
+                "DELETE FROM special_outputs WHERE txid = ? AND n = ? RETURNING kind, value_sats",
+                (txid, n),
+            ).fetchone()
+            if gone is not None:
+                bump(special, gone[0], 4, 0, 0, 1, gone[1])
+        lap("spends")
+        for table, column, classes, hashes in (
+            ("revealed_key_hashes", "key_hash", KEY_HASH_CLASSES, rows.revealed_key_hashes),
+            (
+                "revealed_script_hashes",
+                "script_hash",
+                SCRIPT_HASH_CLASSES,
+                rows.revealed_script_hashes,
+            ),
+        ):
+            placeholders = ", ".join("?" for _ in classes)
+            for h, kid in hashes:
+                cur = c.execute(
+                    f"INSERT OR IGNORE INTO {table} ({column}, first_height, key_id) "
+                    "VALUES (?, ?, ?)",
+                    (h, rows.height, kid),
+                )
+                if cur.rowcount != 1:
+                    if kid is not None:
+                        c.execute(
+                            f"UPDATE {table} SET key_id = ? WHERE {column} = ? AND key_id IS NULL",
+                            (kid, h),
+                        )
+                    continue
+                newly = c.execute(
+                    "UPDATE outputs SET exposed = 1 WHERE key = ? AND exposed = 0 "
+                    f"AND (flags & 1) = 0 AND cls IN ({placeholders}) "
+                    "RETURNING cls, value_sats",
+                    (h, *classes),
+                ).fetchall()
+                for outpoint in self._pending_by_key.get(h, ()):
+                    entry = self._pending[outpoint]
+                    if entry[6] == 0 and not entry[5] & 1 and entry[2] in classes:
+                        entry[6] = 1
+                        newly.append((entry[2], entry[1]))
+                for cls, value in newly:
+                    bump(totals, (cls, 0), 2, -1, -value)
+                    bump(totals, (cls, 1), 2, 1, value)
+                    bump(flows, "revealed", 2, 1, value)
+        lap("reveals")
+        c.executemany(
+            "INSERT INTO exposure_totals (cls, exposed, outputs, value_sats) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT (cls, exposed) DO UPDATE SET "
+            "outputs = outputs + excluded.outputs, "
+            "value_sats = value_sats + excluded.value_sats",
+            [(cls, exp, n, v) for (cls, exp), (n, v) in totals.items()],
+        )
+        c.executemany(
+            "INSERT INTO exposure_flows (height, cause, outputs, value_sats) VALUES (?, ?, ?, ?)",
+            [(rows.height, cause, n, v) for cause, (n, v) in flows.items()],
+        )
+        c.executemany(
+            "INSERT INTO output_creation (height, cls, outputs, value_sats, exposed_outputs, "
+            "exposed_value_sats) VALUES (?, ?, ?, ?, ?, ?)",
+            [(rows.height, cls, *vals) for cls, vals in created.items()],
+        )
+        c.executemany(
+            "INSERT INTO input_coverage (height, cls, inputs, signed, value_sats) "
+            "VALUES (?, ?, ?, ?, ?)",
+            rows.coverage,
+        )
+        c.executemany(
+            "INSERT INTO nonce_bits (height, scheme, zero_bits, signatures) VALUES (?, ?, ?, ?)",
+            rows.nonce_bits,
+        )
+        c.executemany(
+            "INSERT INTO multisig (height, context, m, n, uncompressed, duplicate, invalid, "
+            "occurrences) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            rows.multisig,
+        )
+        c.executemany(
+            "INSERT INTO script_shapes (height, shape, inputs, signatures) VALUES (?, ?, ?, ?)",
+            rows.script_shapes,
+        )
+        c.executemany(
+            "INSERT INTO special_flows (height, kind, created, created_value, spent, "
+            "spent_value) VALUES (?, ?, ?, ?, ?, ?)",
+            [(rows.height, kind, *vals) for kind, vals in special.items()],
+        )
+        c.executemany(
+            "INSERT INTO coinbase_outputs (height, cls, exposed, outputs, value_sats) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(rows.height, cls, exp, *vals) for (cls, exp), vals in coinbase.items()],
+        )
+        c.executemany(
+            "INSERT INTO spend_age (height, measure, cls, bucket, outputs, value_sats) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(rows.height, *key, *vals) for key, vals in ages.items()],
+        )
+        c.execute(
+            "INSERT INTO scanned_blocks (height, hash, time, transactions, inputs) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (rows.height, rows.block_hash, rows.time, rows.transactions, rows.inputs),
+        )
+        lap("tables")
 
     def indexes_ready(self) -> bool:
         names = {

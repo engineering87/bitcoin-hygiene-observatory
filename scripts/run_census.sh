@@ -92,7 +92,12 @@ BHO_NOTIFY_URL="" "$BHO" report --db "$BHO_DB" --format json --output "$OUT/repo
 STEP="export"
 name=$("$BHO" status --db "$BHO_DB" | python3 -c \
   'import json, sys; c = json.load(sys.stdin); print("{}-{}-{}".format(c["chain"], c["from_height"], c["to_height"]))')
-"$BHO" export --db "$BHO_DB" --out "$OUT/$name"
+if [[ -f "$OUT/$name/SHA256SUMS" ]]; then
+  echo "bundle $OUT/$name already exists; kept as it is"
+else
+  # --node-info puts the node version and the verify results in the manifest.
+  "$BHO" export --db "$BHO_DB" --out "$OUT/$name" --node-info
+fi
 
 hours=$(( ($(date +%s) - started) / 3600 ))
 notify --title "bho pipeline finished" --tags tada \

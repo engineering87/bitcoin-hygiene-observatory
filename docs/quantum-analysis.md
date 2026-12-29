@@ -47,7 +47,7 @@ Existing estimates are point-in-time snapshots from closed or partly documented 
 
 ## 4. Statistics catalog
 
-Status: **existing** means already in the report; **planned** means proposed here. Every statistic is aggregate: no per-key or per-address lists are published (see ETHICS.md).
+Status: **existing** means the statistic is in the report. Every statistic is aggregate: no per-key or per-address lists are published (see ETHICS.md).
 
 ### 4.1 Exposure at rest (long-range)
 

@@ -1,5 +1,6 @@
 """Push notifications through ntfy: delivery, failure handling, CLI events, pipeline."""
 
+import json
 import os
 import subprocess
 import sys
@@ -246,7 +247,11 @@ def test_pipeline_script_runs_every_step_and_reports(inbox, tmp_path):
     patched.write_text(text)
     done = subprocess.run(["bash", str(patched)], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    assert (tmp_path / "out" / "regtest-0-3" / "SHA256SUMS").is_file()
+    bundle = tmp_path / "out" / "regtest-0-3"
+    assert (bundle / "SHA256SUMS").is_file()
+    # An unattended bundle records the verification and the node version.
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    assert manifest["verification"]["status"] == "pass" and manifest["node"]["version"]
     titles = inbox.titles()
     assert titles[0] == "bho pipeline started" and titles[-1] == "bho pipeline finished"
     for expected in ("bho scan finished", "bho verify passed", "bho export finished"):
@@ -303,3 +308,23 @@ def test_pipeline_treats_an_interrupted_step_as_a_stop_not_a_failure(inbox, tmp_
     scan_line = next(line for line in calls.read_text().splitlines() if line.startswith("scan"))
     assert scan_line.endswith("--sqlite-cache-mb 512 --batch-blocks 50")
     assert not any(line.startswith("verify") for line in calls.read_text().splitlines())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash pipeline")
+def test_pipeline_keeps_a_finished_bundle_on_a_rerun(inbox, tmp_path):
+    env = {
+        **os.environ,
+        "BHO": fake_bho(tmp_path),
+        "BHO_DB": str(tmp_path / "census.sqlite"),
+        "BHO_OUT": str(tmp_path / "out"),
+        "BHO_WORKERS": "1",
+        "BHO_SCAN_ARGS": "--min-confirmations 1",
+    }
+    script = str(ROOT / "scripts" / "run_census.sh")
+    first = subprocess.run(["bash", script], env=env, capture_output=True, text=True)
+    assert first.returncode == 0, first.stderr
+    sums = tmp_path / "out" / "regtest-0-3" / "SHA256SUMS"
+    before = sums.read_bytes()
+    again = subprocess.run(["bash", script], env=env, capture_output=True, text=True)
+    assert again.returncode == 0, again.stderr
+    assert "already exists" in again.stdout and sums.read_bytes() == before

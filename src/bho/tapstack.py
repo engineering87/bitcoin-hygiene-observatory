@@ -122,6 +122,16 @@ def _binary(opcode: int, a: int, b: int) -> int:
     }[opcode]
 
 
+def always_succeeds(script: bytes) -> bool:
+    """``True`` if the script holds an OP_SUCCESS opcode (BIP342).
+
+    Such a script is valid without being run, so nothing on its stack was
+    checked: an item shaped like a signature may be anything.
+    """
+    ops = decode(script)
+    return ops is not None and any(op.data is None and op.opcode in _SUCCESS for op in ops)
+
+
 def signature_checks(script: bytes, stack: list[bytes]) -> list[tuple[bytes, bytes]] | None:
     """Run ``script`` over ``stack`` (bottom first) and list its signature checks.
 

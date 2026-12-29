@@ -2,8 +2,8 @@
 
 Blocks are fetched and decoded in worker processes, which is where almost
 all the time goes (JSON decoding of verbosity 3 blocks and script parsing).
-The main process writes results strictly in height order, one SQLite
-transaction per block, so the database never contains a gap.
+The main process writes results strictly in height order, a batch of blocks
+per SQLite transaction, so the database never contains a gap.
 """
 
 from __future__ import annotations

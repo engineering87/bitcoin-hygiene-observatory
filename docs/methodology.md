@@ -18,7 +18,7 @@ All data comes from a fully validating, unpruned Bitcoin Core node through JSON-
 
 ## Signature attribution in Taproot script paths
 
-A script path spend carries its script and the stack it ran on. The Observatory runs the script over that stack to see which item each signature check consumed as the signature and which as the key, wherever the check sits: after a hash lock or a timelock, in a branch, in a `CHECKSIGADD` policy, or against a key pushed by the witness. Nothing is verified and nothing is hashed: the transaction is in a block, so every check passed, and values that only a hash or a comparison could produce stay unknown. When the path depends on such a value, or the script uses an opcode that is not followed, simpler position rules apply (a leaf that starts with its checks), and any signature left over has no key. The report counts those by script shape, a template with every push replaced by its length, so the gap stays visible and its cause readable.
+A script path spend carries its script and the stack it ran on. The Observatory runs the script over that stack to see which item each signature check consumed as the signature and which as the key, wherever the check sits: after a hash lock or a timelock, in a branch, in a `CHECKSIGADD` policy, or against a key pushed by the witness. Nothing is verified and nothing is hashed: the transaction is in a block, so every check passed, and values that only a hash or a comparison could produce stay unknown. When the path depends on such a value, or the script uses an opcode that is not followed, simpler position rules apply (a leaf that starts with its checks), and any signature left over has no key. Spends that are valid without running the script (a leaf version other than tapscript, or an `OP_SUCCESS` opcode) yield no signatures, because nothing checked them. The report counts those by script shape, a template with every push replaced by its length, so the gap stays visible and its cause readable.
 
 ## Extraction coverage
 
@@ -38,7 +38,7 @@ Beyond the rules, the report describes the population. Nonce commitment grinding
 
 ## Quantum exposure
 
-An unspent output counts as exposed when its public key is visible on chain: by design for P2PK, bare multisig, and Taproot, or because a spend revealed the key (P2PKH, P2WPKH) or a script containing keys (P2SH, P2WSH) that the output reuses. Outputs locked to invalid keys are burned and excluded. Shares are given against tracked unspent value and against issued supply, computed exactly from the subsidy schedule through the last scanned height (an upper bound on spendable supply). The census measures exposure; it makes no prediction about when a cryptographically relevant quantum computer will exist.
+An unspent output counts as exposed when its public key is visible on chain: by design for P2PK, bare multisig, and Taproot, or because the key behind its hash became visible elsewhere (P2PKH, P2WPKH, P2SH-P2WPKH), or because a spend revealed the script it reuses (P2SH, P2WSH). Outputs locked to invalid keys are burned and excluded. Shares are given against tracked unspent value and against issued supply, computed exactly from the subsidy schedule through the last scanned height (an upper bound on spendable supply). The census measures exposure; it makes no prediction about when a cryptographically relevant quantum computer will exist.
 
 ## Known limitations
 

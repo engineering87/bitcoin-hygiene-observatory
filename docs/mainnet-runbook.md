@@ -196,7 +196,7 @@ BHO_WORKERS=4 BHO_WATCH_DISK=~/.bitcoin bash scripts/run_census.sh 2>&1 | tee -a
 
 Notifications report events; they cannot report a machine that stopped without a word (power loss, a deleted VM). Check the log or `bho status` if the daily progress message does not arrive.
 
-To get one message when the public network test in GitHub Actions ends, with its status and a link to the run, create an environment named `notify` (Settings, Environments) whose deployment branches are limited to the default branch, and add `BHO_NOTIFY_URL` as a secret of that environment, not of the repository. A collaborator with write access can push a workflow to any other branch, and a repository secret would reach it; an environment secret limited to the default branch does not. Without the environment or the secret, the workflow sends nothing.
+To get one message when the public network test in GitHub Actions ends, with its status and a link to the run, create an environment named `notify` (Settings, Environments) whose deployment branches are limited to the default branch, and add `BHO_NOTIFY_URL` as a secret of that environment, not of the repository. A collaborator with write access can push a workflow to any other branch, and a repository secret would reach it; an environment secret limited to the default branch does not. GitHub offers environments on public repositories, and on private ones only with a paid plan. Set the branch limit before adding the secret; without the secret, the workflow sends nothing.
 
 ## 12. Containers and cloud virtual machines
 
@@ -236,7 +236,7 @@ git clone --branch <release tag> https://github.com/engineering87/bitcoin-hygien
 sudo bash bitcoin-hygiene-observatory/scripts/azure/setup_vm.sh
 ```
 
-Pin a release tag on the machine, so the bundle's tool version names the code that produced it. `SSH_SOURCE` is the public address of the computer you connect from (not of Cloud Shell), and `SSH_PUBLIC_KEY` the public key of that computer.
+Pin a release tag on the machine, so the bundle's tool version names the code that produced it. Your Azure account needs the Contributor role on the resource group, or at least the right to create machines, disks, networks, and public IPs. `SSH_SOURCE` is the public address of the computer you connect from (not of Cloud Shell), and `SSH_PUBLIC_KEY` the public key of that computer.
 
 To pay less while the node syncs, start with a smaller machine (`VM_SIZE=Standard_E4s_v5`, 4 vCPUs and 32 GB), the node disk at its baseline performance (`NODE_DISK_IOPS=3000 NODE_DISK_MBPS=125`), and a 1 TB database disk (`DB_DISK_GB=1024`); the estimate takes the scan phase from `SCAN_VM_SIZE` and `SCAN_DB_DISK_*`. Before the pilot, grow both:
 
@@ -255,7 +255,7 @@ The resource group, machine name, region, and SSH address have no defaults and c
 - `bitcoind` starts at boot once the node disk is mounted, restarts after a crash, and gets up to 15 minutes to flush its state when it stops.
 - `bho-census` runs `scripts/run_census.sh` (scan, verify, report, export, with notifications) as the `bho` user with the settings in `/etc/bho/census.env`. It first waits for the node to finish its sync. Stopping it sends SIGINT, as Ctrl+C does, so bho commits every completed block (bho treats SIGTERM the same way, for `docker stop`); after a crash or a reboot it starts again and the scan resumes. It does not restart after a clean finish, after a stop for low disk space (exit 3, which needs you), or after five failures in six hours.
 
-`setup_vm.sh` starts the node and installs `bho-census` without starting it, so you can run the fixture tests and the pilot first (sections 3 and 4). It adds your admin user to the `bitcoin` group, which can read the node's RPC cookie (log in again for it to apply): run the fixture tests from your clone with `--rpc-cookie /data/bitcoin/.cookie`, and the pilot with `bho-run`, which runs bho as the service user with the census settings, for example `bho-run scan --db /data/bho/pilot.sqlite --from <height>`. Then:
+`setup_vm.sh` starts the node and installs `bho-census` without starting it, so you can run the fixture tests and the pilot first (sections 3 and 4). It adds your admin user to the `bitcoin` group, which can read the node's RPC cookie, and to the `bho` group, which can read the results (log in again for both to apply): run the fixture tests from your clone with `--rpc-cookie /data/bitcoin/.cookie`, and the pilot with `bho-run`, which runs bho as the service user with the census settings, for example `bho-run scan --db /data/bho/pilot.sqlite --from <height>`. Then:
 
 1. Lower `dbcache` in `/etc/bitcoin/bitcoin.conf` to about 4000 and run `sudo systemctl restart bitcoind`, so memory goes to the census database.
 2. Raise the database disk, for example `RESOURCE_GROUP=<group> bash scripts/azure/disk_performance.sh <name>-db 20000 600`, and put your ntfy topic and any `BHO_SCAN_ARGS` from the pilot in `/etc/bho/census.env`.
@@ -273,4 +273,4 @@ az group list --query "[].name" -o tsv | sort | diff groups-before.txt -
 ssh-keygen -R <ip>
 ```
 
-The last two listings must be empty. Never run `az group delete` on a group that holds anything else. If the group was created only for the census and is now empty, `az group delete -n <group>` removes it too. Delete `NetworkWatcherRG` only if it was not in `groups-before.txt` and nobody else uses the subscription's network monitoring. The full evidence on the machine goes with its disks, as it should; Azure's activity log and billing keep a record of the resources, which no script can remove.
+The resource list and the `diff` must both be empty (use your own tag if you set `TAGS`). Never run `az group delete` on a group that holds anything else. If the group was created only for the census and is now empty, `az group delete -n <group>` removes it too. Delete `NetworkWatcherRG` only if it was not in `groups-before.txt` and nobody else uses the subscription's network monitoring. The full evidence on the machine goes with its disks, as it should; Azure's activity log and billing keep a record of the resources, which no script can remove.

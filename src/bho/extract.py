@@ -259,6 +259,9 @@ def _witness_script_input(col: _Collector, witness: list[bytes], input_type: str
     return reveals
 
 
+TAPSCRIPT_LEAF_VERSION = 0xC0  # BIP342; other leaf versions are not executed
+
+
 def _taproot_input(col: _Collector, output_key: bytes, witness: list[bytes]) -> None:
     stack = _strip_annex(witness)
     if len(stack) == 1:
@@ -271,6 +274,9 @@ def _taproot_input(col: _Collector, output_key: bytes, witness: list[bytes]) -> 
     # A script path spend publishes the internal key and the leaf's keys.
     if len(control) >= 33 and (len(control) - 33) % 32 == 0:
         known_key(col.tx, control[1:33])
+        if control[0] & 0xFE != TAPSCRIPT_LEAF_VERSION:
+            # Reserved for upgrades: valid without running the script.
+            return
     for key in _script_keys(tapscript, xonly=True):
         known_key(col.tx, key)
     policy = sc.multisig_policy(tapscript)
@@ -278,6 +284,10 @@ def _taproot_input(col: _Collector, output_key: bytes, witness: list[bytes]) -> 
         record_multisig(col.tx, "tapscript", policy)
     budget = sc.count_checksig(tapscript)
     if budget == 0:
+        return
+    if tapstack.always_succeeds(tapscript):
+        # Nobody checked the items on the stack. Reading them as signatures
+        # would let anyone forge a nonce reuse under another person's key.
         return
     signers = sc.tapscript_key_chain(tapscript)
     if len(signers) > 1:

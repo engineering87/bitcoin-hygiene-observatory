@@ -69,7 +69,7 @@ OS_DISK="${VM_NAME}-os"
 NODE_DISK="${VM_NAME}-node"
 DB_DISK="${VM_NAME}-db"
 
-if [[ "$SSH_SOURCE" == "*" || "$SSH_SOURCE" == "0.0.0.0/0" || "$SSH_SOURCE" == "Internet" ]]; then
+if [[ "$SSH_SOURCE" == "*" || "$SSH_SOURCE" == */0 || "$SSH_SOURCE" == [Ii]nternet || "$SSH_SOURCE" == [Aa]ny ]]; then
   echo "SSH_SOURCE must be your own address range, not the whole internet" >&2
   exit 2
 fi

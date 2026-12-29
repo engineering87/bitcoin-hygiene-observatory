@@ -81,3 +81,46 @@ def test_cookie_waits_while_the_node_restarts_then_gives_up_on_a_bad_one(server,
     cookie.write_text("user:stale\n")  # same rejected cookie: no point in waiting
     with pytest.raises(RpcError, match="401 with the current cookie"):
         client.call("echo")
+
+
+def _serve(answers):
+    """A server that gives each (status, body) once, then repeats the last."""
+    left = list(answers)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            status, body = left.pop(0) if len(left) > 1 else left[0]
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, f"http://127.0.0.1:{httpd.server_port}"
+
+
+@pytest.mark.parametrize("body", [b"Work queue depth exceeded", b""])
+def test_busy_node_is_retried(body):
+    # Bitcoin Core answers in plain text when its RPC queue is full.
+    httpd, url = _serve([(503, body), (200, b'{"result": 7, "error": null}')])
+    try:
+        assert RpcClient(url, "u", "p", backoff=0.01).call("getblockcount") == 7
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_an_answer_that_is_not_json_is_a_clear_error(status):
+    httpd, url = _serve([(status, b"<html>not a node</html>")])
+    try:
+        with pytest.raises(RpcError, match="not a JSON-RPC answer"):
+            RpcClient(url, "u", "p", backoff=0.01).call("getblockcount")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

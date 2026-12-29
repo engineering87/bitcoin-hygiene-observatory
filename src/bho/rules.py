@@ -188,8 +188,8 @@ CATALOG: tuple[Rule, ...] = (
         "medium",
         "exposure",
         "Unspent outputs whose public key is visible on chain: P2PK, bare multisig, and "
-        "Taproot outputs always; P2PKH and P2WPKH outputs whose key hash has been revealed "
-        "by a spend; and P2SH and P2WSH outputs whose script, revealed by a spend, "
+        "Taproot outputs always; P2PKH, P2WPKH, and P2SH-P2WPKH outputs to a key that "
+        "is visible elsewhere; and P2SH and P2WSH outputs whose script, revealed by a spend, "
         "contains public keys. This is the population at risk from a future "
         "cryptographically relevant quantum computer.",
         ("BIP341",),

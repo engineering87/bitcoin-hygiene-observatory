@@ -104,10 +104,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # Optional: one push message when the test ends. The topic lives in the
-  # "notify" environment, which admits runs from the default branch only, so a
-  # workflow pushed to another branch cannot read it. Without the secret, or
-  # without the environment, this job does nothing.
+  # Optional: one push message when the test ends. Keep the topic as a secret
+  # of the "notify" environment, limited to the default branch, so a workflow
+  # pushed to another branch cannot read it. GitHub creates the environment
+  # without that limit on the first run, so set it before adding the secret.
+  # Without the secret this job does nothing.
   notify:
     needs: network
     if: always()

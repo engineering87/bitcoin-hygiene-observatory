@@ -56,7 +56,7 @@ The project measures the health of the ecosystem without attacking it: the code 
 - **Nonce hygiene.** Repeated ECDSA and Schnorr nonces under one key, across keys, and across schemes, plus nonces equal to publicly known values that reveal a key from a single signature.
 - **Signature and key practices.** High-S, low-R, non-strict DER, unsafe and non-standard sighash types, uncompressed keys, key reuse, trivially weak keys, and keys that are not valid curve points.
 - **Quantum exposure census.** Unspent value behind public keys that are already visible on chain, split by mechanism, output class, value range, and creation year, as a share of tracked value and of issued supply.
-- **Statistics with denominators.** Explicit denominators, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
+- **Statistics with denominators.** Every rate with its base, extraction coverage per input class, distributions, and yearly and monthly series exported as CSV.
 - **Population hygiene.** Grinding of nonce commitments against a uniform nonce, multisig policies and their key hygiene, anchor and future witness outputs, mining rewards exposed when paid, how long value stays exposed before it moves, and dust that is unlikely ever to migrate.
 - **Scales to a full history.** Parallel decoding, batched writes that keep short-lived outputs in memory, a cache sized to the machine, compact storage (about 190 bytes per signature before indexes, measured on testnet4), progress lines that show where the time goes, resumable runs, retries, and reorg protection. The [runbook](docs/mainnet-runbook.md) explains what limits speed and how to size memory and disk.
 - **Verifiable numbers.** `bho verify` cross-checks the census against figures the node computes itself (`getchaintxstats`, `gettxoutsetinfo`), and every published bundle records the result.
@@ -101,7 +101,7 @@ A session looks like this:
   <img src="assets/terminal.png" alt="Terminal session: bho scan, bho verify with every check passing, and the key figures of bho report" width="680">
 </p>
 
-<p align="center"><sub>Real output of <code>bho</code> on the synthetic chain of <code>scripts/demo_site.py</code>, not observations of any network; <code>scripts/readme_terminal.py</code> rebuilds the image. Published runs are on the <a href="https://engineering87.github.io/bitcoin-hygiene-observatory/">results dashboard</a>.</sub></p>
+<p align="center"><sub>Real output of <code>bho</code> on the synthetic chain of <code>scripts/demo_site.py</code>, not observations of any network; <code>scripts/readme_terminal.py</code> rebuilds the image. Published runs are on the <a href="https://engineering87.github.io/bitcoin-hygiene-observatory/results/">results dashboard</a>.</sub></p>
 
 | Command | Purpose |
 | --- | --- |
